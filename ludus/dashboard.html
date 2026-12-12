@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ludus · Revisión</title>
+<style>
+  :root { --bg:#f6f5f2; --card:#fff; --ink:#1d1d1b; --muted:#6b6a66; --line:#e3e1dc; --ok:#1f7a4d; --bad:#b3261e; --accent:#3b4cca; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#161615; --card:#201f1d; --ink:#eceae5; --muted:#9a988f; --line:#34332f; } }
+  * { box-sizing:border-box } body { margin:0; font:15px/1.5 system-ui, sans-serif; background:var(--bg); color:var(--ink) }
+  header { display:flex; gap:12px; align-items:center; padding:14px 20px; border-bottom:1px solid var(--line); flex-wrap:wrap }
+  h1 { font-size:18px; margin:0 auto 0 0 } main { max-width:860px; margin:0 auto; padding:20px }
+  button, select, input { font:inherit; padding:6px 12px; border-radius:8px; border:1px solid var(--line); background:var(--card); color:var(--ink); cursor:pointer }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px; margin-bottom:14px }
+  .meta { color:var(--muted); font-size:13px; display:flex; gap:10px; flex-wrap:wrap }
+  .ok { color:var(--ok) } .bad { color:var(--bad) }
+  textarea { width:100%; min-height:90px; font:inherit; padding:8px; border-radius:8px; border:1px solid var(--line); background:var(--bg); color:var(--ink); margin:8px 0 }
+  .row { display:flex; gap:8px; flex-wrap:wrap } .approve { border-color:var(--ok) } .reject { border-color:var(--bad) }
+  #kill.on { background:var(--bad); color:#fff } .empty { color:var(--muted); text-align:center; padding:40px }
+</style>
+</head>
+<body>
+<header>
+  <h1>🏛 Ludus</h1>
+  <select id="view"><option value="pending_review">Pendientes</option><option value="shadowed">Shadow</option>
+    <option value="ready_manual">Listos para publicar a mano</option><option value="published">Publicados</option>
+    <option value="">Todos</option></select>
+  <button id="kill">Kill switch</button>
+  <button id="token">Token</button>
+</header>
+<main id="list"></main>
+<script>
+const $ = s => document.querySelector(s);
+const tok = () => localStorage.getItem("ludus_token") || "";
+async function api(path, opts = {}) {
+  const r = await fetch(path, { ...opts, headers: { "Content-Type": "application/json", Authorization: "Bearer " + tok() } });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.detail || r.status);
+  return j;
+}
+function el(tag, props = {}, ...kids) { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; }
+
+async function load() {
+  const list = $("#list"); list.replaceChildren();
+  let drafts;
+  try { drafts = await api("/drafts?status=" + $("#view").value); }
+  catch (e) { list.append(el("p", { className: "empty", textContent: "Error: " + e.message })); return; }
+  if (!drafts.length) { list.append(el("p", { className: "empty", textContent: "Nada por aquí." })); return; }
+  for (const d of drafts) {
+    const v = d.verdict;
+    const ta = el("textarea", { value: d.body.join("\n---\n") });
+    const meta = el("div", { className: "meta" },
+      el("b", { textContent: d.persona_id }), el("span", { textContent: d.channel }), el("span", { textContent: d.mode }),
+      el("span", { className: v.passed ? "ok" : "bad", textContent: `${v.by}: ${v.passed ? "OK" : "FALLA"} ${v.score.toFixed(2)}` }),
+      el("span", { textContent: v.violations.join(", ") }), el("span", { textContent: d.status }));
+    const send = async (decision, withBody) => {
+      const body = { decision, actor: "panel" };
+      if (withBody) body.body = ta.value.split("\n---\n");
+      if (decision === "reject") body.feedback = prompt("Motivo (vuelve al personaje como feedback):") || "";
+      try { await api(`/reviews/${d.id}/decision`, { method: "POST", body: JSON.stringify(body) }); load(); }
+      catch (e) { alert(e.message); }
+    };
+    const actions = el("div", { className: "row" });
+    if (d.status === "pending_review") {
+      const edited = () => ta.value !== d.body.join("\n---\n");
+      actions.append(el("button", { className: "approve", textContent: "Aprobar", onclick: () => send(edited() ? "edit" : "approve", edited()) }),
+                     el("button", { className: "reject", textContent: "Rechazar", onclick: () => send("reject") }));
+    } else if (d.status === "shadowed") {
+      actions.append(el("span", { className: "meta", textContent: d.human_label ? "Etiqueta: " + d.human_label : "¿Lo habrías publicado?" }),
+                     el("button", { className: "approve", textContent: "Sí", onclick: () => send("approve") }),
+                     el("button", { className: "reject", textContent: "No", onclick: () => send("reject") }));
+    }
+    list.append(el("div", { className: "card" }, meta, ta, actions));
+  }
+}
+async function refreshKill() {
+  try { const st = await api("/status"); $("#kill").classList.toggle("on", st.kill_switch); } catch {}
+}
+$("#kill").onclick = async () => { const on = !$("#kill").classList.contains("on");
+  if (!confirm(on ? "¿Detener toda publicación?" : "¿Reactivar publicación?")) return;
+  await api("/killswitch", { method: "POST", body: JSON.stringify({ on, actor: "panel" }) }); refreshKill(); };
+$("#token").onclick = () => { const t = prompt("LUDUS_ADMIN_TOKEN", tok()); if (t !== null) { localStorage.setItem("ludus_token", t); load(); } };
+$("#view").onchange = load;
+load(); refreshKill();
+</script>
+</body>
+</html>

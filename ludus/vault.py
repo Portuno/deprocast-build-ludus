@@ -1,0 +1,35 @@
+"""Bóveda de credenciales de los personajes.
+
+Los JSON de personajes sólo guardan referencias (`credential_ref`, `email_ref`). El secreto
+se resuelve acá, en este orden:
+  1. variable de entorno LUDUS_SECRET_<REF> con un JSON (útil en servidores),
+  2. archivo LUDUS_SECRETS_FILE (JSON {ref: {...}}), fuera del repo y con permisos 600.
+Siguiente paso natural: un backend para Bitwarden (`bw get item`) o 1Password (`op read`).
+"""
+from __future__ import annotations
+
+import json
+import os
+import stat
+from pathlib import Path
+
+
+class MissingCredential(KeyError):
+    pass
+
+
+def resolve(ref: str) -> dict:
+    if not ref:
+        raise MissingCredential("el canal no tiene credential_ref")
+    env = os.environ.get(f"LUDUS_SECRET_{ref.upper()}")
+    if env:
+        return json.loads(env)
+    path = os.environ.get("LUDUS_SECRETS_FILE")
+    if path and Path(path).exists():
+        p = Path(path)
+        if p.stat().st_mode & (stat.S_IRWXG | stat.S_IRWXO):
+            raise PermissionError(f"{p} es legible por otros usuarios: chmod 600")
+        data = json.loads(p.read_text())
+        if ref in data:
+            return data[ref]
+    raise MissingCredential(ref)
