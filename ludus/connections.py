@@ -54,10 +54,14 @@ CONNECTORS: dict[Channel, Connector] = {
         ["page_id", "page_access_token"], "https://developers.facebook.com/docs/pages-api/posts",
         "Un personaje debe ser una página, no un perfil personal.", 5000, "Driver de Pages API."),
     Channel.instagram: Connector(
-        "Instagram", "planned", "Cuenta profesional vinculada a una página, token con instagram_content_publish",
-        ["ig_user_id", "access_token"], "https://developers.facebook.com/docs/instagram-platform/content-publishing",
-        "Publicación de Reels: necesita el render de vídeo. Usar la etiqueta de contenido IA.", 2200,
-        "Render de vídeo 9:16 y luego Content Publishing API."),
+        "Instagram", "api",
+        "Cuenta profesional (creador o empresa) y app de Meta con «API de Instagram con inicio de sesión de Instagram»: "
+        "token de larga duración con instagram_business_basic e instagram_business_content_publish",
+        ["access_token", "ig_user_id (opcional)"],
+        "https://developers.facebook.com/docs/instagram-platform/content-publishing",
+        "Solo imagen por ahora: la del encargo o una tarjeta que genera Ludus. Máximo 100 publicaciones por API "
+        "en 24 h. El token dura 60 días. La API no permite borrar: se retira desde la app.", 2200,
+        "Reels: render de vídeo 9:16 y media_type=REELS."),
     Channel.tiktok: Connector(
         "TikTok", "planned", "Content Posting API (requiere auditoría de la app)",
         ["access_token"], "https://developers.tiktok.com/doc/content-posting-api-get-started",

@@ -126,10 +126,25 @@ claude mcp add --transport http ludus https://TU-DOMINIO/mcp --header "Authoriza
 | Bluesky | publica por API | `{"identifier": "...", "app_password": "..."}` |
 | X | publica por API | `{"access_token": "..."}` (OAuth 2.0 de usuario, `tweet.write`) |
 | Threads | publica por API | `{"access_token": "...", "user_id": "opcional"}` (`threads_basic`, `threads_content_publish`) |
+| Instagram | publica por API (imagen) | `{"access_token": "...", "ig_user_id": "opcional"}` (`instagram_business_basic`, `instagram_business_content_publish`) |
 | Reddit, LinkedIn, Facebook, foros | a mano por ahora | se suman de a una |
-| Instagram, TikTok, YouTube | planificadas | necesitan antes el render de vídeo |
+| TikTok, YouTube, Reels | planificadas | necesitan antes el render de vídeo |
 
 En la pestaña **Puertas** de cada personaje, «Probar conexión» comprueba la credencial sin publicar nada. Los errores nunca muestran el token.
+
+## Instagram
+
+Instagram no publica texto solo. Cada borrador de Instagram lleva una imagen:
+
+- **La del encargo:** campo «Imagen para Instagram» del panel, o `media_url` por MCP. Tiene que ser un JPEG en una URL pública `https`.
+- **Una tarjeta generada por Ludus:** si no le das imagen, Ludus crea una tarjeta de 1080×1350 con la frase, el emblema y el epíteto del personaje, y la marca «Personaje de ficción · creado con IA». Se sirve en `/media/<borrador>.jpg`, que es de donde Meta la descarga al publicar. Ludus necesita conocer su URL pública: en Vercel la toma sola del dominio de producción y, si no, se define con `LUDUS_PUBLIC_URL`.
+
+El pie de foto lo escribe el personaje, con hasta 2200 caracteres y sin enlaces. Antes de usarlo, ten en cuenta estos límites de la API:
+
+- Hasta 100 publicaciones cada 24 horas.
+- El token dura 60 días.
+- La API no permite borrar publicaciones: se retiran desde la app.
+- Los Reels llegarán con el render de vídeo.
 
 ## Endpoints
 

@@ -9,7 +9,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, Response
 from pydantic import BaseModel
 
 from . import dashboard as dashboard_page
-from . import connections, governance, mcp, personas, pipeline, seed, telegram
+from . import cards, connections, governance, mcp, personas, pipeline, seed, telegram
 from .portraits import PORTRAITS
 from .config import Settings, get_settings, on_vercel
 from .db import PENDING, Store
@@ -60,6 +60,16 @@ def create_app(store: Store | None = None, llm: LLM | None = None, s: Settings |
     def portrait(key: str):
         svg = PORTRAITS.get(key) or _404()
         return Response(svg, media_type="image/svg+xml", headers={"Cache-Control": "public, max-age=3600"})
+
+    @app.get("/media/{did}.jpg")
+    def media(did: str):
+        """Imagen pública de un borrador de Instagram (Meta la descarga al publicar)."""
+        d = store.get_draft(did)
+        if not d or d["channel"] != "instagram" or not (d.get("media") or {}).get("card"):
+            _404()
+        p = store.get_persona(d["persona_id"]) or _404()
+        return Response(cards.render(p, "\n\n".join(d["body"])), media_type="image/jpeg",
+                        headers={"Cache-Control": "public, max-age=300"})
 
     # ---------- MCP ----------
     @app.post("/mcp")
@@ -165,7 +175,7 @@ def create_app(store: Store | None = None, llm: LLM | None = None, s: Settings |
     @app.post("/reviews/{did}/decision", dependencies=[Depends(admin)])
     async def decide(did: str, dec: Decision):
         store.expire_reviews()
-        return await pipeline.apply_decision(did, dec, store)
+        return await pipeline.apply_decision(did, dec, store, s.public_url)
 
     @app.post("/drafts/{did}/retract", dependencies=[Depends(admin)])
     async def retract(did: str):
@@ -200,7 +210,8 @@ def create_app(store: Store | None = None, llm: LLM | None = None, s: Settings |
         did, decision, actor = parsed
         store.expire_reviews()
         try:
-            await pipeline.apply_decision(did, Decision(decision=DecisionKind(decision), actor=actor), store)
+            await pipeline.apply_decision(did, Decision(decision=DecisionKind(decision), actor=actor), store,
+                                          s.public_url)
         except pipeline.LudusError as e:
             store.audit(actor, "telegram_decision_failed", did, {"error": str(e)})
         return {"ok": True}

@@ -21,6 +21,8 @@ class Settings:
     autonomous_min_score: float
     promotion_min_labels: int
     promotion_min_agreement: float
+    # URL pública de Ludus (para que Meta descargue las imágenes de Instagram)
+    public_url: str
     # Telegram
     telegram_token: str
     telegram_chat_id: str
@@ -50,6 +52,8 @@ def get_settings() -> Settings:
         autonomous_min_score=float(e("LUDUS_AUTONOMOUS_MIN_SCORE", "0.8")),
         promotion_min_labels=int(e("LUDUS_PROMOTION_MIN_LABELS", "30")),
         promotion_min_agreement=float(e("LUDUS_PROMOTION_MIN_AGREEMENT", "0.9")),
+        public_url=(e("LUDUS_PUBLIC_URL")
+                    or (f"https://{e('VERCEL_PROJECT_PRODUCTION_URL')}" if e("VERCEL_PROJECT_PRODUCTION_URL") else "")).rstrip("/"),
         telegram_token=e("LUDUS_TELEGRAM_TOKEN", ""),
         telegram_chat_id=e("LUDUS_TELEGRAM_CHAT_ID", ""),
         telegram_webhook_secret=e("LUDUS_TELEGRAM_WEBHOOK_SECRET", ""),

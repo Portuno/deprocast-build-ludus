@@ -28,7 +28,8 @@ SPECS: dict[Channel, Spec] = {
                         footer_disclosure=True),
     Channel.youtube: Spec(1_000, 8, "Guion de vídeo vertical: una escena por parte, gancho en la primera.", video=True),
     Channel.tiktok: Spec(1_000, 8, "Guion de vídeo vertical: una escena por parte, gancho en la primera.", video=True),
-    Channel.instagram: Spec(1_000, 8, "Guion de Reel: una escena por parte, gancho en la primera.", video=True),
+    Channel.instagram: Spec(2_200, 1, "Pie de foto de Instagram: primera línea con gancho, después dos o tres "
+                                      "párrafos cortos y, al final, hasta 5 hashtags. Sin enlaces (no son clicables)."),
 }
 
 

@@ -66,6 +66,10 @@ class Store:
         self.conn = sqlite3.connect(str(path), check_same_thread=False)
         self.conn.row_factory = sqlite3.Row
         self.conn.executescript(SCHEMA)
+        cols = {r["name"] for r in self.conn.execute("PRAGMA table_info(drafts)")}
+        if "media" not in cols:  # migración: imagen o vídeo asociado al borrador
+            self.conn.execute("ALTER TABLE drafts ADD COLUMN media TEXT")
+            self.conn.commit()
 
     # ---------- personajes ----------
     def upsert_persona(self, p: Persona) -> None:
@@ -105,15 +109,15 @@ class Store:
 
     def save_draft(self, *, brief_id: str, persona_id: str, channel: str, mode: str,
                    status: str, body: list[str], verdict: dict, reply_to: dict | None,
-                   ttl_hours: int | None = None) -> str:
+                   ttl_hours: int | None = None, media: dict | None = None) -> str:
         did = uuid.uuid4().hex[:12]
         expires = iso(now() + timedelta(hours=ttl_hours)) if ttl_hours else None
         self.conn.execute(
             "INSERT INTO drafts(id, brief_id, persona_id, channel, mode, status, body, verdict,"
-            " reply_to, created_at, expires_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+            " reply_to, created_at, expires_at, media) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
             (did, brief_id, persona_id, channel, mode, status, json.dumps(body),
              json.dumps(verdict), json.dumps(reply_to) if reply_to else None,
-             iso(now()), expires),
+             iso(now()), expires, json.dumps(media) if media else None),
         )
         self.conn.commit()
         return did
@@ -234,4 +238,5 @@ def _draft_row(row: sqlite3.Row) -> dict:
     d["verdict"] = json.loads(d["verdict"])
     d["reply_to"] = json.loads(d["reply_to"]) if d["reply_to"] else None
     d["external_ids"] = json.loads(d["external_ids"]) if d["external_ids"] else []
+    d["media"] = json.loads(d["media"]) if d.get("media") else None
     return d

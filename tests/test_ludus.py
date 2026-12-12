@@ -69,7 +69,7 @@ def test_autonomous_publishes_only_when_auditor_passes(tmp_path, monkeypatch):
     calls = []
 
     class Spy:
-        async def publish(self, parts, creds, reply_to):
+        async def publish(self, parts, creds, reply_to, media=None):
             calls.append(parts); return ["id1"]
 
     monkeypatch.setitem(pipeline.REGISTRY, Channel.x, Spy())

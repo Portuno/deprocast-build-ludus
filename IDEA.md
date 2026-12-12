@@ -136,6 +136,8 @@ Flujo: `Evento/mandato → Brief → Adaptadores por canal → Reglas → Audito
 - **[L]** Armar las conexiones a redes de una en una y sumar Threads. **[v0.2]** Hay registro de conexiones y driver de Threads, y cada puerta se puede probar.
 - **[P]** La ficha de Galturn se completó con material de Corruptópolis (`galturn.js`, frases `gal.*`, `llms.txt`). Los rasgos y la voz son inferencia mía y están marcados en `sources`.
 
+- **[L]** Primera red a conectar en serio: **Instagram**. **[v0.3]** Ya hay driver de publicación con imagen y tarjetas generadas con la frase del personaje.
+
 ## 8. Hoja de ruta (propuesta)
 
 1. **Piloto**: Galturn en SHADOW en Bluesky y X, con NaN Builders conectado. El Operador etiqueta 30 borradores.

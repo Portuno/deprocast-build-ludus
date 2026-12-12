@@ -60,24 +60,41 @@ async def run_event(event: Event, store: Store, llm: BudgetedLLM, s: Settings,
         action = governance.decide(mode, verdict, s.autonomous_min_score)
         status = {governance.SHADOW: SHADOWED, governance.REVIEW: PENDING,
                   governance.PUBLISH: PENDING}[action]
+        media = None
+        if channel == Channel.instagram:
+            media = {"image_url": event.media_url} if event.media_url else {"card": True}
         did = store.save_draft(
             brief_id=brief_id, persona_id=persona.id, channel=channel.value, mode=mode.value,
             status=status, body=parts, verdict=verdict.model_dump(),
             reply_to=event.reply_to.model_dump(mode="json") if event.reply_to else None,
             ttl_hours=s.review_ttl_hours if action == governance.REVIEW else None,
+            media=media,
         )
         store.audit("sistema", f"draft_{action}", did,
                     {"persona": persona.id, "canal": channel.value, "modo": mode.value,
                      "veredicto": verdict.model_dump()})
         if action == governance.PUBLISH:
-            await publish_draft(did, store, actor="auditor")
+            await publish_draft(did, store, actor="auditor", public_url=s.public_url)
         elif action == governance.REVIEW and notify:
             await notify(store.get_draft(did))
         results.append(store.get_draft(did))
     return results
 
 
-async def publish_draft(did: str, store: Store, actor: str) -> dict:
+def media_for(d: dict, public_url: str) -> dict | None:
+    """Resuelve la imagen que va a descargar la red: la que trajo el encargo o la tarjeta generada."""
+    m = d.get("media")
+    if not m:
+        return None
+    if m.get("image_url"):
+        return {"image_url": m["image_url"]}
+    if not public_url:
+        raise LudusError("Para publicar la tarjeta en Instagram, Ludus necesita su URL pública: "
+                         "definí LUDUS_PUBLIC_URL (en Vercel se toma sola del dominio de producción).")
+    return {"image_url": f"{public_url}/media/{d['id']}.jpg"}
+
+
+async def publish_draft(did: str, store: Store, actor: str, public_url: str = "") -> dict:
     d = store.get_draft(did)
     persona = store.get_persona(d["persona_id"])
     channel = Channel(d["channel"])
@@ -97,7 +114,8 @@ async def publish_draft(did: str, store: Store, actor: str) -> dict:
         store.audit(actor, "ready_manual", did, {"canal": channel.value})
         return store.get_draft(did)
     try:
-        ids = await driver.publish(d["body"], vault.resolve(cfg.credential_ref), reply_to)
+        ids = await driver.publish(d["body"], vault.resolve(cfg.credential_ref), reply_to,
+                                   media=media_for(d, public_url))
     except Exception as e:
         store.update_draft(did, status=FAILED, decided_by=actor)
         err = vault.redact(repr(e))
@@ -108,7 +126,7 @@ async def publish_draft(did: str, store: Store, actor: str) -> dict:
     return store.get_draft(did)
 
 
-async def apply_decision(did: str, dec: Decision, store: Store) -> dict:
+async def apply_decision(did: str, dec: Decision, store: Store, public_url: str = "") -> dict:
     d = store.get_draft(did)
     if not d:
         raise LudusError("borrador inexistente")
@@ -134,7 +152,7 @@ async def apply_decision(did: str, dec: Decision, store: Store) -> dict:
         store.audit(dec.actor, "edited", did, {"body": dec.body})
     store.update_draft(did, human_label="approve")
     store.audit(dec.actor, "approved", did, {})
-    return await publish_draft(did, store, actor=dec.actor)
+    return await publish_draft(did, store, actor=dec.actor, public_url=public_url)
 
 
 async def retract(did: str, store: Store, actor: str) -> dict:

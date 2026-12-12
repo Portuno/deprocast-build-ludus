@@ -124,6 +124,8 @@ class Event(BaseModel):
     sources: list[Source] = Field(default_factory=list)
     channels: list[Channel] | None = None  # None = todos los canales habilitados
     reply_to: ReplyTarget | None = None
+    # Imagen pública (JPEG) para Instagram. Sin ella, Ludus genera una tarjeta con la frase.
+    media_url: str | None = Field(default=None, pattern=r"^https://")
 
 
 class Fact(BaseModel):

@@ -157,6 +157,11 @@ function doors(p) {
     el("span", { class: "door " + (c.profile_disclosed ? "live" : "half"), title: c.profile_disclosed ? "bio declarada" : "falta declarar la ficción en la bio: queda en las sombras", textContent: ch })));
 }
 const fail = e => el("p", { class: "empty", textContent: "Error: " + e.message });
+function mediaImg(src) {
+  if (!/^(https:\/\/|\/media\/[a-f0-9]+\.jpg$)/.test(src)) return null;
+  return el("img", { src, alt: "Imagen de la publicación", loading: "lazy", style: { width: "220px", maxWidth: "100%", borderRadius: "10px", border: "1px solid var(--line)", margin: "8px 0", display: "block" } });
+}
+const imageOf = d => d.media ? (d.media.image_url || (d.media.card ? `/media/${d.id}.jpg` : null)) : null;
 
 async function loadStatus() {
   try {
@@ -280,6 +285,7 @@ function tabDiario(b, p, f, drafts) {
   b.append(el("div", { class: "tl", "--c": color(p) }, drafts.map(d => el("div", { class: "it" },
     el("div", { class: "row faint" }, el("span", { textContent: new Date(d.ts).toLocaleString() }), el("span", { textContent: d.canal }),
       el("span", { textContent: STATUS[d.estado] || d.estado }), d.decidido_por ? el("span", { textContent: "por " + d.decidido_por }) : null),
+    d.imagen ? mediaImg(d.imagen) : null,
     el("p", { style: { margin: "4px 0", whiteSpace: "pre-wrap" }, textContent: d.texto.join("\n— ") }),
     d.veredicto.violations.length ? el("div", { class: "faint bad", textContent: "Observaciones: " + d.veredicto.violations.join(", ") }) : null))));
 }
@@ -288,6 +294,7 @@ function tabEncargo(b, p) {
   const chans = Object.entries(p.channels).filter(([, c]) => c.enabled).map(([ch]) =>
     el("label", { class: "door live row", style: { cursor: "pointer" } }, el("input", { type: "checkbox", checked: true, value: ch }), ch));
   const idea = el("textarea", { placeholder: `¿Qué querés que ${p.name} cuente?` }), url = el("input", { type: "url", placeholder: "https://…" }), fact = el("input", { type: "text" });
+  const img = el("input", { type: "url", placeholder: "https://… (JPEG pública; si la dejás vacía, Ludus genera una tarjeta)" });
   const msg = el("span", { class: "faint" });
   const go = el("button", { class: "primary", textContent: "Encargar", onclick: async () => {
     if (!idea.value.trim()) { msg.textContent = "Escribí una idea."; return; }
@@ -295,6 +302,7 @@ function tabEncargo(b, p) {
     msg.textContent = "Escribiendo…"; go.disabled = true;
     try {
       const out = await api("/events", { method: "POST", body: JSON.stringify({ persona_id: p.id, idea: idea.value.trim(), channels,
+        ...(img.value.trim() ? { media_url: img.value.trim() } : {}),
         sources: url.value.trim() ? [{ url: url.value.trim(), title: "", facts: fact.value.trim() ? [fact.value.trim()] : [] }] : [] }) });
       msg.textContent = out.length ? `${out.length} borrador(es). Mirá el diario.` : "No se generó nada (kill switch, pausa o presupuesto).";
       if (out.length) setTimeout(() => { location.hash = `#/p/${p.id}/diario`; }, 700);
@@ -305,6 +313,7 @@ function tabEncargo(b, p) {
     el("label", { class: "f", textContent: "Idea o evento" }), idea,
     el("label", { class: "f", textContent: "Fuente (opcional): los datos sin fuente se descartan" }), url,
     el("label", { class: "f", textContent: "Dato concreto de esa fuente (opcional)" }), fact,
+    el("label", { class: "f", textContent: "Imagen para Instagram (opcional)" }), img,
     el("label", { class: "f", textContent: "Puertas" }), el("div", { class: "doors" }, chans),
     el("div", { class: "row", style: { marginTop: "16px" } }, go, msg)));
 }
@@ -356,6 +365,7 @@ async function viewBorradores(v) {
             el("div", { class: "row faint" }, el("span", { textContent: d.channel }), modeBadge(d.mode), el("span", { textContent: STATUS[d.status] || d.status }))),
           el("span", { class: v.passed ? "ok" : "bad", style: { marginLeft: "auto", fontSize: "13px" }, textContent: `${v.by === "auditor" ? "Auditor" : "Reglas"}: ${v.passed ? "conforme" : "objeta"} · ${v.score.toFixed(2)}` })),
         v.violations.length ? el("div", { class: "faint bad", textContent: v.violations.join(", ") }) : null,
+        imageOf(d) ? mediaImg(imageOf(d)) : null,
         ta, acts));
     }
   };

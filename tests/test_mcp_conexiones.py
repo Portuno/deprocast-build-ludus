@@ -12,7 +12,7 @@ from ludus.llm import FakeLLM
 from ludus.models import Channel, ChannelConfig, Mode, Persona, ReplyTarget
 from ludus.seed import GALTURN
 
-OPEN_ROUTES = {"/", "/health", "/mcp", "/mcp/info", "/retratos/{key}.svg", "/telegram/webhook",
+OPEN_ROUTES = {"/", "/health", "/mcp", "/mcp/info", "/retratos/{key}.svg", "/media/{did}.jpg", "/telegram/webhook",
                "/openapi.json", "/docs", "/docs/oauth2-redirect", "/redoc"}
 
 
@@ -171,3 +171,97 @@ def test_seed_coincide_con_tenants():
     data = json.loads(open("tenants/galturn.example.json").read())
     assert data == GALTURN
     Persona.model_validate(data)
+
+
+# ---------- Instagram ----------
+
+def test_instagram_genera_tarjeta_publica(ctx):
+    c, store, _ = ctx
+    p = store.get_persona("joaquin_galturn")
+    _, out = call(c, "ludus_encargar", {"persona_id": p.id, "idea": "La ciudad tiene la memoria corta", "channels": ["instagram"]})
+    d = out["borradores"][0]
+    assert d["channel"] == "instagram" and d["media"] == {"card": True}
+    r = c.get(f"/media/{d['id']}.jpg")
+    assert r.status_code == 200 and r.headers["content-type"] == "image/jpeg" and r.content[:3] == b"\xff\xd8\xff"
+    from PIL import Image
+    import io
+    assert Image.open(io.BytesIO(r.content)).size == (1080, 1350)
+    # un borrador de otra red no expone imagen
+    _, out = call(c, "ludus_encargar", {"persona_id": p.id, "idea": "Otra cosa", "channels": ["x"]})
+    assert c.get(f"/media/{out['borradores'][0]['id']}.jpg").status_code == 404
+
+
+def test_instagram_con_imagen_propia(ctx):
+    c, _, _ = ctx
+    _, out = call(c, "ludus_encargar", {"persona_id": "joaquin_galturn", "idea": "Foto", "channels": ["instagram"],
+                                        "media_url": "https://example.com/foto.jpg"})
+    assert out["borradores"][0]["media"] == {"image_url": "https://example.com/foto.jpg"}
+    res, _ = call(c, "ludus_encargar", {"persona_id": "joaquin_galturn", "idea": "x", "media_url": "http://inseguro"})
+    assert res["isError"]
+
+
+async def test_instagram_driver_contenedor_y_publicacion(monkeypatch):
+    calls = []
+
+    def handler(req: httpx.Request):
+        calls.append((req.method, req.url.path, dict(req.url.params)))
+        path = req.url.path
+        if path.endswith("/me"):
+            return httpx.Response(200, json={"user_id": "1784", "username": "galturn"})
+        if path.endswith("/media"):
+            return httpx.Response(200, json={"id": "C1"})
+        if path.endswith("/C1"):
+            return httpx.Response(200, json={"status_code": "IN_PROGRESS" if len(calls) < 4 else "FINISHED"})
+        if path.endswith("/media_publish"):
+            return httpx.Response(200, json={"id": "M9"})
+        return httpx.Response(404)
+
+    _mock_httpx(monkeypatch, handler)
+    monkeypatch.setattr(drivers.InstagramDriver, "POLL_SECONDS", 0)
+    ids = await drivers.InstagramDriver().publish(["pie de foto"], {"access_token": "T"}, None,
+                                                  media={"image_url": "https://ludus.test/media/x.jpg"})
+    assert ids == ["M9"]
+    media_call = next(c for c in calls if c[1].endswith("/media"))
+    assert media_call[1] == "/v23.0/1784/media" and media_call[2]["image_url"] == "https://ludus.test/media/x.jpg"
+    assert media_call[2]["caption"] == "pie de foto"
+    assert calls[-1][2]["creation_id"] == "C1"
+    with pytest.raises(ValueError):
+        await drivers.InstagramDriver().publish(["solo texto"], {"access_token": "T"}, None)
+
+
+def test_instagram_publica_tarjeta_con_url_publica(tmp_path, monkeypatch):
+    sent = {}
+
+    class Spy:
+        async def publish(self, parts, creds, reply_to, media=None):
+            sent["media"] = media
+            return ["M1"]
+
+    monkeypatch.setenv("LUDUS_PUBLIC_URL", "https://ludus.example")
+    monkeypatch.setenv("LUDUS_TENANTS", str(tmp_path / "x"))
+    monkeypatch.setenv("LUDUS_SECRET_GALTURN_INSTAGRAM", json.dumps({"access_token": "T"}))
+    monkeypatch.setitem(drivers.REGISTRY, Channel.instagram, Spy())
+    store = Store(tmp_path / "t.db")
+    c = TestClient(create_app(store=store, llm=FakeLLM(), s=get_settings()))
+    p = store.get_persona("joaquin_galturn")
+    p.channels[Channel.instagram].profile_disclosed = True
+    store.upsert_persona(p.model_copy(update={"mode": Mode.SUPERVISED}))
+    d = c.post("/events", json={"persona_id": p.id, "idea": "Hola", "channels": ["instagram"]}).json()[0]
+    r = c.post(f"/reviews/{d['id']}/decision", json={"decision": "approve"}).json()
+    assert r["status"] == "published"
+    assert sent["media"] == {"image_url": f"https://ludus.example/media/{d['id']}.jpg"}
+
+
+def test_instagram_sin_url_publica_avisa(tmp_path, monkeypatch):
+    monkeypatch.delenv("LUDUS_PUBLIC_URL", raising=False)
+    monkeypatch.delenv("VERCEL_PROJECT_PRODUCTION_URL", raising=False)
+    monkeypatch.setenv("LUDUS_TENANTS", str(tmp_path / "x"))
+    monkeypatch.setenv("LUDUS_SECRET_GALTURN_INSTAGRAM", json.dumps({"access_token": "T"}))
+    store = Store(tmp_path / "t.db")
+    c = TestClient(create_app(store=store, llm=FakeLLM(), s=get_settings()))
+    p = store.get_persona("joaquin_galturn")
+    p.channels[Channel.instagram].profile_disclosed = True
+    store.upsert_persona(p.model_copy(update={"mode": Mode.SUPERVISED}))
+    d = c.post("/events", json={"persona_id": p.id, "idea": "Hola", "channels": ["instagram"]}).json()[0]
+    r = c.post(f"/reviews/{d['id']}/decision", json={"decision": "approve"})
+    assert r.status_code == 409 and "LUDUS_PUBLIC_URL" in r.json()["detail"]

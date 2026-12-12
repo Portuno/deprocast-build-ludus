@@ -23,7 +23,7 @@ from .llm import BudgetedLLM
 from .models import Channel, Decision, DecisionKind, Event, Mode, MODE_STRICTNESS, Persona
 
 PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
-SERVER_INFO = {"name": "ludus", "title": "Ludus · personajes de Deprocast", "version": "0.2.0"}
+SERVER_INFO = {"name": "ludus", "title": "Ludus · personajes de Deprocast", "version": "0.3.0"}
 INSTRUCTIONS = (
     "Ludus es el edificio de Deprocast donde viven personajes de ficción declarados. "
     "Empieza con ludus_listar_personajes y ludus_ver_personaje. Para que un personaje escriba, "
@@ -153,7 +153,7 @@ def build_tools(store: Store, llm: BudgetedLLM, s: Settings, notify=None) -> dic
                             "(LUDUS_MCP_PUEDE_APROBAR). Puedes rechazarlo o dejarlo para el panel.")
         dec = Decision(decision=kind, body=a.get("cuerpo"), feedback=a.get("motivo", ""),
                        actor=f"mcp:{a.get('agente', 'anonimo')}")
-        return await pipeline.apply_decision(d["id"], dec, store)
+        return await pipeline.apply_decision(d["id"], dec, store, s.public_url)
 
     async def retirar(a):
         return await pipeline.retract(a["borrador_id"], store, actor="mcp")
@@ -191,12 +191,15 @@ def build_tools(store: Store, llm: BudgetedLLM, s: Settings, notify=None) -> dic
         Tool("ludus_probar_conexion", "Probar conexión", "Comprueba la credencial de un canal sin publicar nada.",
              _obj(pid | {"canal": CHANNELS}, ["persona_id", "canal"]), probar, True),
         Tool("ludus_encargar", "Encargar a un personaje",
-             "Le das una idea (y fuentes) a un personaje; genera borradores por canal que pasan por reglas, auditor y gobernanza.",
+             "Le das una idea (y fuentes) a un personaje; genera borradores por canal que pasan por reglas, auditor y "
+             "gobernanza. Para Instagram puedes pasar media_url con una imagen; si no, se genera una tarjeta.",
              _obj({"persona_id": STR, "idea": STR,
                    "sources": {"type": "array", "items": _obj({"url": STR, "title": STR, "facts": {"type": "array", "items": STR}}, ["url"])},
                    "channels": {"type": "array", "items": CHANNELS},
                    "reply_to": _obj({"channel": CHANNELS, "url": STR, "author": STR, "external_id": STR, "context": STR},
-                                    ["channel", "url", "author"])},
+                                    ["channel", "url", "author"]),
+                   "media_url": {"type": "string", "description": "Imagen JPEG pública (https) para Instagram. "
+                                 "Sin ella, Ludus genera una tarjeta con la frase."}},
                   ["persona_id", "idea"]), encargar),
         Tool("ludus_listar_borradores", "Listar borradores", "Filtra por estado (pending_review, shadowed, published…) y personaje.",
              _obj({"estado": STR, "persona_id": STR, "limite": {"type": "integer"}}), listar_borradores, True),
@@ -221,8 +224,14 @@ def diary(store: Store, pid: str, limit: int = 50) -> list[dict]:
     for d in store.list_drafts(persona_id=pid, limit=limit):
         out.append({"ts": d["published_at"] or d["created_at"], "borrador": d["id"], "canal": d["channel"],
                     "estado": d["status"], "modo": d["mode"], "texto": d["body"],
-                    "veredicto": d["verdict"], "decidido_por": d["decided_by"], "etiqueta": d["human_label"]})
+                    "veredicto": d["verdict"], "decidido_por": d["decided_by"], "etiqueta": d["human_label"],
+                    "imagen": _image_of(d)})
     return out
+
+
+def _image_of(d: dict) -> str | None:
+    m = d.get("media") or {}
+    return m.get("image_url") or (f"/media/{d['id']}.jpg" if m.get("card") else None)
 
 
 def _result(rid, result):

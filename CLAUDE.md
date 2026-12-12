@@ -26,6 +26,7 @@ No se usan navegadores antidetect, proxies para esquivar detección ni scraping 
 
 - La ficha permanente vive en `tenants/*.json`. Si cambias `tenants/galturn.example.json`, ejecuta `python scripts/regenerar_seed.py`.
 - Cada dato de trasfondo lleva su origen en `sources`. No se inventa lore: lo que propone una IA se marca como propuesta.
+- Las tarjetas de Instagram (`cards.py`) usan Libre Baskerville embebida en `fonts.py` (licencia OFL), porque la fuente por defecto de Pillow no tiene acentos.
 - El panel pinta todo con `textContent`. Las fichas pueden llegar por MCP y nunca se interpretan como HTML.
 
 ## Pruebas
