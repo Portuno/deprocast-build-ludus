@@ -2,14 +2,14 @@
 from __future__ import annotations
 
 import hmac
-from pathlib import Path
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import BaseModel
 
-from . import governance, personas, pipeline, telegram
-from .config import Settings, get_settings
+from . import dashboard as dashboard_page
+from . import governance, personas, pipeline, seed, telegram
+from .config import Settings, get_settings, on_vercel
 from .db import PENDING, Store
 from .llm import LLM, BudgetedLLM, FakeLLM, OpenAICompatibleLLM
 from .models import Decision, DecisionKind, Event, Mode, Persona
@@ -32,6 +32,7 @@ def create_app(store: Store | None = None, llm: LLM | None = None, s: Settings |
     if llm is None:
         llm = OpenAICompatibleLLM(s.llm_base_url, s.llm_api_key) if s.llm_base_url else FakeLLM()
     bllm = BudgetedLLM(llm, store)
+    seed_if_empty(store, s)
     notify = telegram.make_notifier(s)
     app = FastAPI(title="Ludus", version="0.1.0")
 
@@ -45,7 +46,11 @@ def create_app(store: Store | None = None, llm: LLM | None = None, s: Settings |
 
     @app.get("/", response_class=HTMLResponse)
     def dashboard():
-        return (Path(__file__).parent / "dashboard.html").read_text()
+        return dashboard_page.HTML
+
+    @app.get("/health")
+    def health():
+        return {"ok": True}
 
     # ---------- personajes ----------
     @app.get("/personas", dependencies=[Depends(admin)])
@@ -113,7 +118,9 @@ def create_app(store: Store | None = None, llm: LLM | None = None, s: Settings |
     @app.get("/status", dependencies=[Depends(admin)])
     def status():
         return {"kill_switch": store.killed(), "pending": len(store.list_drafts(PENDING)),
-                "audit_ok": store.verify_audit()}
+                "audit_ok": store.verify_audit(), "auth": bool(s.admin_token),
+                "llm": "simulado" if isinstance(llm, FakeLLM) else "real",
+                "storage_ephemeral": on_vercel() and str(s.db_path).startswith("/tmp")}
 
     @app.get("/audit", dependencies=[Depends(admin)])
     def audit(limit: int = 200):
@@ -136,6 +143,16 @@ def create_app(store: Store | None = None, llm: LLM | None = None, s: Settings |
         return {"ok": True}
 
     return app
+
+
+def seed_if_empty(store: Store, s: Settings) -> None:
+    """Una instancia vacía (p. ej. un arranque en frío en Vercel) carga tenants/ o el ejemplo."""
+    if store.list_personas():
+        return
+    if s.tenants_dir.is_dir():
+        personas.sync_dir(store, s.tenants_dir)
+    if not store.list_personas():
+        personas.upsert(store, Persona.model_validate(seed.GALTURN), actor="seed")
 
 
 def _404():

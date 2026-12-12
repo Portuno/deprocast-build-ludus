@@ -27,11 +27,20 @@ class Settings:
     telegram_webhook_secret: str
 
 
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def on_vercel() -> bool:
+    return bool(os.environ.get("VERCEL"))
+
+
 def get_settings() -> Settings:
     e = os.environ.get
+    # En Vercel el disco es de sólo lectura salvo /tmp, y /tmp se pierde al reiniciar la función.
+    default_db = "/tmp/ludus.db" if on_vercel() else "ludus.db"
     return Settings(
-        db_path=Path(e("LUDUS_DB", "ludus.db")),
-        tenants_dir=Path(e("LUDUS_TENANTS", "tenants")),
+        db_path=Path(e("LUDUS_DB", default_db)),
+        tenants_dir=Path(e("LUDUS_TENANTS", str(ROOT / "tenants"))),
         admin_token=e("LUDUS_ADMIN_TOKEN", ""),
         llm_base_url=e("LUDUS_LLM_BASE_URL", ""),
         llm_api_key=e("LUDUS_LLM_API_KEY", ""),

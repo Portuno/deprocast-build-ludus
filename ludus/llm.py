@@ -62,9 +62,14 @@ class FakeLLM:
         if task == "brief":
             urls = re.findall(r"https?://\S+", user)
             facts = [{"claim": "Dato de ejemplo", "source_url": urls[0]}] if urls else []
-            out = {"thesis": "Tesis de prueba", "facts": facts, "audience": "general", "cta": ""}
+            idea = re.search(r"Idea: (.*)", user)
+            out = {"thesis": idea.group(1).strip() if idea else "Tesis de prueba",
+                   "facts": facts, "audience": "general", "cta": ""}
         elif task == "write":
-            out = {"parts": [self.write_text or "Borrador de prueba generado por FakeLLM."]}
+            m = re.search(r'"thesis": ("(?:[^"\\]|\\.)*")', user)
+            thesis = json.loads(m.group(1)) if m else "Idea"
+            text = self.write_text or f"{thesis} (borrador de demostración: LLM simulado)"
+            out = {"parts": [text[:250]]}
         else:
             out = {"pass": self.audit_pass, "score": self.audit_score,
                    "violations": [] if self.audit_pass else ["regla_de_prueba"],

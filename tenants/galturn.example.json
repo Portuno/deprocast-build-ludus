@@ -29,14 +29,21 @@
       "tone": "Síntesis afilada."
     },
     "reddit": {
-      "enabled": false,
+      "enabled": true,
       "handle": "galturn_bot",
       "daily_limit": 2,
       "profile_disclosed": false,
       "credential_ref": "galturn_reddit",
-      "communities": ["r/worldbuilding"]
+      "communities": [
+        "r/worldbuilding"
+      ]
     },
-    "linkedin": { "enabled": false },
-    "youtube": { "enabled": false }
+    "linkedin": {
+      "enabled": true,
+      "daily_limit": 1
+    },
+    "youtube": {
+      "enabled": false
+    }
   }
 }

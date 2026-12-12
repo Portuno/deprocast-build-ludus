@@ -58,7 +58,7 @@ Hay cuatro salvaguardas más:
 python3 -m venv .venv && .venv/bin/pip install -e '.[dev]'
 .venv/bin/pytest -q                      # 13 tests
 export LUDUS_ADMIN_TOKEN=elige-uno
-.venv/bin/uvicorn ludus.api:build --factory --port 8000
+.venv/bin/uvicorn app:app --port 8000
 curl -X POST localhost:8000/personas/sync -H "Authorization: Bearer $LUDUS_ADMIN_TOKEN"
 ```
 
@@ -72,6 +72,19 @@ Si `LUDUS_LLM_BASE_URL` no está definida, Ludus usa un LLM simulado (`FakeLLM`)
 | `LUDUS_TELEGRAM_TOKEN`, `_CHAT_ID`, `_WEBHOOK_SECRET` | Tarjetas de aprobación por Telegram. |
 
 Formato de las credenciales: para Bluesky, `{"identifier": "...", "app_password": "..."}` con un *app password*, no la contraseña principal. Para X, `{"access_token": "..."}`, un token OAuth 2.0 de usuario con permiso `tweet.write`.
+
+## Despliegue en Vercel
+
+Vercel detecta la app FastAPI en `app.py` (exporta `app`) e instala las dependencias de `requirements.txt`. No hace falta `vercel.json`.
+
+1. En Vercel: **Add New → Project →** importar `Portuno/deprocast-build-ludus`. Framework: FastAPI, o "Other" si no lo detecta. Sin comando de build.
+2. En **Settings → Environment Variables**, define `LUDUS_ADMIN_TOKEN` antes de compartir la URL. Después, en el panel, el botón **Token** guarda ese valor en el navegador.
+3. Cada push a `main` despliega a producción. Cada push a otra rama genera una URL de *preview*.
+
+Limitaciones de esta versión en Vercel:
+- **Datos temporales.** La base SQLite vive en `/tmp` y se borra cuando la función se reinicia. Al arrancar vacía, se vuelve a cargar el personaje de ejemplo. Sirve para ver y probar el flujo, no para operar. Para persistir hay que pasar a Postgres (Neon, desde el Marketplace de Vercel) o Turso.
+- **Sin LLM real.** Si no defines `LUDUS_LLM_BASE_URL`, los textos son de demostración.
+- **Telegram.** El webhook funciona, pero con datos temporales una tarjeta puede apuntar a un borrador que ya no existe.
 
 ## Endpoints
 
