@@ -1,0 +1,268 @@
+"""Servidor MCP de Ludus (Streamable HTTP, JSON-RPC 2.0) en POST /mcp.
+
+Otros agentes operan Ludus con las mismas reglas que el panel. Hay tres límites:
+  · Un agente puede encargar, leer, etiquetar shadow y rechazar. Aprobar o editar
+    un borrador pendiente solo se permite con LUDUS_MCP_PUEDE_APROBAR=1.
+  · Por MCP los modos solo se endurecen (nunca se sube a AUTONOMOUS).
+  · El kill switch se puede activar, pero solo se desactiva desde el panel.
+
+Para mantenerlo al día: cada endpoint nuevo de la API se agrega aquí y en COVERAGE.
+El test test_mcp_cubre_la_api falla si falta alguno.
+"""
+from __future__ import annotations
+
+import json
+import os
+from dataclasses import dataclass
+from typing import Any, Awaitable, Callable
+
+from . import connections, governance, personas, pipeline
+from .config import Settings
+from .db import PENDING, SHADOWED, Store
+from .llm import BudgetedLLM
+from .models import Channel, Decision, DecisionKind, Event, Mode, MODE_STRICTNESS, Persona
+
+PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
+SERVER_INFO = {"name": "ludus", "title": "Ludus · personajes de Deprocast", "version": "0.2.0"}
+INSTRUCTIONS = (
+    "Ludus es el edificio de Deprocast donde viven personajes de ficción declarados. "
+    "Empieza con ludus_listar_personajes y ludus_ver_personaje. Para que un personaje escriba, "
+    "usa ludus_encargar: genera borradores que pasan por reglas, auditor y gobernanza. "
+    "Nada se publica sin pasar por la puerta: en SHADOW nunca, en SUPERVISED espera a una persona."
+)
+
+# Endpoint REST → herramienta MCP equivalente. Mantener sincronizado (lo comprueba un test).
+COVERAGE: dict[str, str] = {
+    "GET /status": "ludus_estado",
+    "GET /personas": "ludus_listar_personajes",
+    "GET /personas/{pid}": "ludus_ver_personaje",
+    "PUT /personas/{pid}": "ludus_guardar_personaje",
+    "POST /personas/sync": "ludus_sincronizar_personajes",
+    "POST /personas/{pid}/mode": "ludus_cambiar_modo",
+    "GET /personas/{pid}/agreement": "ludus_ver_personaje",
+    "GET /personas/{pid}/diario": "ludus_diario",
+    "GET /personas/{pid}/connections": "ludus_conexiones",
+    "POST /personas/{pid}/connections/{channel}/check": "ludus_probar_conexion",
+    "GET /connections": "ludus_conexiones",
+    "POST /events": "ludus_encargar",
+    "GET /drafts": "ludus_listar_borradores",
+    "GET /reviews/pending": "ludus_listar_borradores",
+    "POST /reviews/{did}/decision": "ludus_decidir",
+    "POST /drafts/{did}/retract": "ludus_retirar",
+    "POST /killswitch": "ludus_kill_switch",
+    "GET /audit": "ludus_auditoria",
+}
+
+
+@dataclass
+class Tool:
+    name: str
+    title: str
+    description: str
+    schema: dict
+    handler: Callable[[dict], Awaitable[Any]]
+    read_only: bool = False
+
+
+class ToolError(Exception):
+    pass
+
+
+def _obj(props: dict, required: list[str] | None = None) -> dict:
+    return {"type": "object", "properties": props, "required": required or [], "additionalProperties": False}
+
+
+STR = {"type": "string"}
+CHANNELS = {"type": "string", "enum": [c.value for c in Channel]}
+
+
+def build_tools(store: Store, llm: BudgetedLLM, s: Settings, notify=None) -> dict[str, Tool]:
+    can_approve = os.environ.get("LUDUS_MCP_PUEDE_APROBAR") == "1"
+
+    def persona_or_fail(pid: str) -> Persona:
+        p = store.get_persona(pid)
+        if not p:
+            raise ToolError(f"no existe el personaje «{pid}». Usa ludus_listar_personajes.")
+        return p
+
+    async def estado(_):
+        return {"kill_switch": store.killed(), "pendientes": len(store.list_drafts(PENDING)),
+                "auditoria_integra": store.verify_audit(), "mcp_puede_aprobar": can_approve,
+                "personajes": [{"id": p.id, "nombre": p.name, "modo": p.mode.value} for p in store.list_personas()]}
+
+    async def listar(_):
+        return [{"id": p.id, "nombre": p.name, "epiteto": p.epithet, "resumen": p.summary, "modo": p.mode.value,
+                 "canales": [c.value for c, cfg in p.channels.items() if cfg.enabled]} for p in store.list_personas()]
+
+    async def ver(a):
+        p = persona_or_fail(a["persona_id"])
+        n, rate = governance.agreement(store, p.id)
+        return {"personaje": p.model_dump(mode="json"),
+                "conexiones": connections.persona_status(p),
+                "acuerdo_auditor_humano": {"etiquetados": n, "acuerdo": rate},
+                "tokens_hoy": store.tokens_today(p.id)}
+
+    async def guardar(a):
+        p = Persona.model_validate(a["personaje"])
+        personas.upsert(store, p, actor="mcp")
+        return {"guardado": p.id, "modo": store.get_persona(p.id).mode.value,
+                "nota": "Un personaje nuevo entra siempre en SHADOW; el modo no cambia al guardar."}
+
+    async def sincronizar(_):
+        return personas.sync_dir(store, s.tenants_dir)
+
+    async def cambiar_modo(a):
+        p = persona_or_fail(a["persona_id"])
+        target = Mode(a["modo"])
+        if MODE_STRICTNESS[target] < MODE_STRICTNESS[p.mode]:
+            raise ToolError("Por MCP solo se puede endurecer el modo (p. ej. a SHADOW o PAUSED). "
+                            "Para darle más autonomía, hazlo desde el panel.")
+        store.upsert_persona(p.model_copy(update={"mode": target}))
+        store.audit("mcp", "mode_changed", p.id, {"de": p.mode.value, "a": target.value, "motivo": a.get("motivo", "")})
+        return {"id": p.id, "modo": target.value}
+
+    async def diario(a):
+        p = persona_or_fail(a["persona_id"])
+        return diary(store, p.id, int(a.get("limite", 50)))
+
+    async def conexiones(a):
+        if a.get("persona_id"):
+            return connections.persona_status(persona_or_fail(a["persona_id"]))
+        return connections.describe()
+
+    async def probar(a):
+        return await connections.check(persona_or_fail(a["persona_id"]), Channel(a["canal"]))
+
+    async def encargar(a):
+        ev = Event.model_validate(a)
+        out = await pipeline.run_event(ev, store, llm, s, notify)
+        return {"borradores": out, "nota": "" if out else "No se generó nada: kill switch, personaje en pausa o presupuesto agotado."}
+
+    async def listar_borradores(a):
+        store.expire_reviews()
+        return store.list_drafts(a.get("estado"), a.get("persona_id"), int(a.get("limite", 50)))
+
+    async def decidir(a):
+        store.expire_reviews()
+        d = store.get_draft(a["borrador_id"])
+        if not d:
+            raise ToolError("borrador inexistente")
+        kind = DecisionKind(a["decision"])
+        if d["status"] == PENDING and kind != DecisionKind.reject and not can_approve:
+            raise ToolError("Aprobar o editar borradores pendientes por MCP está desactivado "
+                            "(LUDUS_MCP_PUEDE_APROBAR). Puedes rechazarlo o dejarlo para el panel.")
+        dec = Decision(decision=kind, body=a.get("cuerpo"), feedback=a.get("motivo", ""),
+                       actor=f"mcp:{a.get('agente', 'anonimo')}")
+        return await pipeline.apply_decision(d["id"], dec, store)
+
+    async def retirar(a):
+        return await pipeline.retract(a["borrador_id"], store, actor="mcp")
+
+    async def kill(a):
+        if not a.get("activar", True):
+            raise ToolError("El kill switch solo se desactiva desde el panel.")
+        store.set_flag("kill_switch", "on")
+        store.audit("mcp", "kill_switch", None, {"on": True, "motivo": a.get("motivo", "")})
+        return {"kill_switch": True}
+
+    async def auditoria(a):
+        return {"integra": store.verify_audit(), "entradas": store.audit_log(int(a.get("limite", 50)))}
+
+    pid = {"persona_id": STR}
+    tools = [
+        Tool("ludus_estado", "Estado de Ludus", "Kill switch, pendientes, integridad de la auditoría y personajes.",
+             _obj({}), estado, True),
+        Tool("ludus_listar_personajes", "Listar personajes", "Todos los personajes con epíteto, resumen, modo y canales.",
+             _obj({}), listar, True),
+        Tool("ludus_ver_personaje", "Ver personaje", "Ficha completa: trasfondo, rasgos, citas, relaciones, conexiones y métricas.",
+             _obj(pid, ["persona_id"]), ver, True),
+        Tool("ludus_guardar_personaje", "Crear o actualizar personaje",
+             "Guarda la ficha de un personaje (mismo esquema que tenants/*.json). Nunca cambia su modo.",
+             _obj({"personaje": {"type": "object"}}, ["personaje"]), guardar),
+        Tool("ludus_sincronizar_personajes", "Sincronizar personajes", "Vuelve a leer la carpeta tenants/.",
+             _obj({}), sincronizar),
+        Tool("ludus_cambiar_modo", "Endurecer modo", "Pasa un personaje a un modo más estricto (SHADOW, PAUSED…).",
+             _obj(pid | {"modo": {"type": "string", "enum": [m.value for m in Mode]}, "motivo": STR}, ["persona_id", "modo"]),
+             cambiar_modo),
+        Tool("ludus_diario", "Diario del personaje", "Lo que escribió, lo que se decidió y lo que publicó, por orden.",
+             _obj(pid | {"limite": {"type": "integer"}}, ["persona_id"]), diario, True),
+        Tool("ludus_conexiones", "Conexiones", "Sin persona_id: las redes que soporta Ludus. Con persona_id: el estado de sus puertas.",
+             _obj(pid), conexiones, True),
+        Tool("ludus_probar_conexion", "Probar conexión", "Comprueba la credencial de un canal sin publicar nada.",
+             _obj(pid | {"canal": CHANNELS}, ["persona_id", "canal"]), probar, True),
+        Tool("ludus_encargar", "Encargar a un personaje",
+             "Le das una idea (y fuentes) a un personaje; genera borradores por canal que pasan por reglas, auditor y gobernanza.",
+             _obj({"persona_id": STR, "idea": STR,
+                   "sources": {"type": "array", "items": _obj({"url": STR, "title": STR, "facts": {"type": "array", "items": STR}}, ["url"])},
+                   "channels": {"type": "array", "items": CHANNELS},
+                   "reply_to": _obj({"channel": CHANNELS, "url": STR, "author": STR, "external_id": STR, "context": STR},
+                                    ["channel", "url", "author"])},
+                  ["persona_id", "idea"]), encargar),
+        Tool("ludus_listar_borradores", "Listar borradores", "Filtra por estado (pending_review, shadowed, published…) y personaje.",
+             _obj({"estado": STR, "persona_id": STR, "limite": {"type": "integer"}}), listar_borradores, True),
+        Tool("ludus_decidir", "Decidir sobre un borrador",
+             "approve/edit/reject. En shadow solo etiqueta. Aprobar pendientes requiere LUDUS_MCP_PUEDE_APROBAR=1.",
+             _obj({"borrador_id": STR, "decision": {"type": "string", "enum": ["approve", "edit", "reject"]},
+                   "cuerpo": {"type": "array", "items": STR}, "motivo": STR, "agente": STR}, ["borrador_id", "decision"]),
+             decidir),
+        Tool("ludus_retirar", "Retirar publicación", "Borra de la red una publicación hecha por un driver.",
+             _obj({"borrador_id": STR}, ["borrador_id"]), retirar),
+        Tool("ludus_kill_switch", "Kill switch", "Detiene toda generación y publicación. Solo se desactiva desde el panel.",
+             _obj({"activar": {"type": "boolean"}, "motivo": STR}), kill),
+        Tool("ludus_auditoria", "Auditoría", "Últimas entradas del registro inmutable y si la cadena verifica.",
+             _obj({"limite": {"type": "integer"}}), auditoria, True),
+    ]
+    return {t.name: t for t in tools}
+
+
+def diary(store: Store, pid: str, limit: int = 50) -> list[dict]:
+    """Línea de tiempo del personaje: borradores y su destino."""
+    out = []
+    for d in store.list_drafts(persona_id=pid, limit=limit):
+        out.append({"ts": d["published_at"] or d["created_at"], "borrador": d["id"], "canal": d["channel"],
+                    "estado": d["status"], "modo": d["mode"], "texto": d["body"],
+                    "veredicto": d["verdict"], "decidido_por": d["decided_by"], "etiqueta": d["human_label"]})
+    return out
+
+
+def _result(rid, result):
+    return {"jsonrpc": "2.0", "id": rid, "result": result}
+
+
+def _error(rid, code, msg):
+    return {"jsonrpc": "2.0", "id": rid, "error": {"code": code, "message": msg}}
+
+
+async def handle(msg: Any, tools: dict[str, Tool]) -> dict | None:
+    """Procesa un mensaje JSON-RPC. Devuelve None para notificaciones."""
+    if not isinstance(msg, dict) or msg.get("jsonrpc") != "2.0" or "method" not in msg:
+        return _error(msg.get("id") if isinstance(msg, dict) else None, -32600, "Invalid Request")
+    rid, method, params = msg.get("id"), msg["method"], msg.get("params") or {}
+    if rid is None:  # notificación (p. ej. notifications/initialized)
+        return None
+    if method == "initialize":
+        asked = params.get("protocolVersion")
+        version = asked if asked in PROTOCOL_VERSIONS else PROTOCOL_VERSIONS[0]
+        return _result(rid, {"protocolVersion": version, "capabilities": {"tools": {"listChanged": False}},
+                             "serverInfo": SERVER_INFO, "instructions": INSTRUCTIONS})
+    if method == "ping":
+        return _result(rid, {})
+    if method == "tools/list":
+        return _result(rid, {"tools": [
+            {"name": t.name, "title": t.title, "description": t.description, "inputSchema": t.schema,
+             "annotations": {"readOnlyHint": t.read_only, "destructiveHint": t.name in ("ludus_retirar",)}}
+            for t in tools.values()]})
+    if method == "tools/call":
+        t = tools.get(params.get("name"))
+        if not t:
+            return _error(rid, -32602, f"herramienta desconocida: {params.get('name')}")
+        try:
+            data = await t.handler(params.get("arguments") or {})
+        except (ToolError, pipeline.LudusError, ValueError, KeyError) as e:
+            return _result(rid, {"content": [{"type": "text", "text": str(e)}], "isError": True})
+        text = json.dumps(data, ensure_ascii=False, indent=1, default=str)
+        res = {"content": [{"type": "text", "text": text}]}
+        if isinstance(data, dict):
+            res["structuredContent"] = data
+        return _result(rid, res)
+    return _error(rid, -32601, f"método no soportado: {method}")

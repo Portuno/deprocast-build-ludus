@@ -1,0 +1,36 @@
+# Ludus: reglas para quien trabaje en este repo
+
+## El MCP va siempre al día con la API
+
+`ludus/mcp.py` expone Ludus a otros agentes. Si tocas la API, tocas el MCP en el mismo cambio:
+
+1. Cada endpoint nuevo de `ludus/api.py` necesita su herramienta en `build_tools()` y su entrada en `COVERAGE`. Si falta, `tests/test_mcp_conexiones.py::test_mcp_cubre_la_api` falla.
+2. Al agregar, quitar o cambiar herramientas, sube `SERVER_INFO["version"]` (semver) y actualiza la sección «MCP» del README.
+3. El MCP no puede saltarse la gobernanza:
+   - No sube modos.
+   - No desactiva el kill switch.
+   - Solo aprueba pendientes con `LUDUS_MCP_PUEDE_APROBAR=1`.
+
+## Conexiones a redes: de una en una
+
+Para sumar una red:
+
+1. Escribe el driver en `ludus/drivers.py` con `publish`, `retract` y `check`, siempre por API oficial.
+2. Regístralo en `REGISTRY` y pasa su estado a `"api"` en `ludus/connections.py`.
+3. Agrega tests con `httpx.MockTransport`, sin red real.
+4. Ningún error puede devolver ni auditar un secreto: usa `vault.redact()`.
+
+No se usan navegadores antidetect, proxies para esquivar detección ni scraping de sesiones.
+
+## Personajes
+
+- La ficha permanente vive en `tenants/*.json`. Si cambias `tenants/galturn.example.json`, ejecuta `python scripts/regenerar_seed.py`.
+- Cada dato de trasfondo lleva su origen en `sources`. No se inventa lore: lo que propone una IA se marca como propuesta.
+- El panel pinta todo con `textContent`. Las fichas pueden llegar por MCP y nunca se interpretan como HTML.
+
+## Pruebas
+
+```bash
+python -m venv .venv && .venv/bin/pip install -e '.[dev]'
+.venv/bin/pytest -q
+```

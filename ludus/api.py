@@ -2,17 +2,19 @@
 from __future__ import annotations
 
 import hmac
+import os
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse, Response
 from pydantic import BaseModel
 
 from . import dashboard as dashboard_page
-from . import governance, personas, pipeline, seed, telegram
+from . import connections, governance, mcp, personas, pipeline, seed, telegram
+from .portraits import PORTRAITS
 from .config import Settings, get_settings, on_vercel
 from .db import PENDING, Store
 from .llm import LLM, BudgetedLLM, FakeLLM, OpenAICompatibleLLM
-from .models import Decision, DecisionKind, Event, Mode, Persona
+from .models import Channel, Decision, DecisionKind, Event, Mode, Persona
 
 
 class ModeChange(BaseModel):
@@ -34,7 +36,9 @@ def create_app(store: Store | None = None, llm: LLM | None = None, s: Settings |
     bllm = BudgetedLLM(llm, store)
     seed_if_empty(store, s)
     notify = telegram.make_notifier(s)
-    app = FastAPI(title="Ludus", version="0.1.0")
+    app = FastAPI(title="Ludus", version=mcp.SERVER_INFO["version"])
+    mcp_tools = mcp.build_tools(store, bllm, s, notify)
+    mcp_token = os.environ.get("LUDUS_MCP_TOKEN") or s.admin_token
 
     def admin(authorization: str = Header(default="")) -> None:
         if s.admin_token and not hmac.compare_digest(authorization, f"Bearer {s.admin_token}"):
@@ -52,6 +56,38 @@ def create_app(store: Store | None = None, llm: LLM | None = None, s: Settings |
     def health():
         return {"ok": True}
 
+    @app.get("/retratos/{key}.svg")
+    def portrait(key: str):
+        svg = PORTRAITS.get(key) or _404()
+        return Response(svg, media_type="image/svg+xml", headers={"Cache-Control": "public, max-age=3600"})
+
+    # ---------- MCP ----------
+    @app.post("/mcp")
+    async def mcp_endpoint(request: Request, authorization: str = Header(default="")):
+        if mcp_token and not hmac.compare_digest(authorization, f"Bearer {mcp_token}"):
+            return JSONResponse({"error": "token inválido"}, status_code=401,
+                                headers={"WWW-Authenticate": "Bearer"})
+        try:
+            msg = await request.json()
+        except Exception:
+            return JSONResponse(mcp._error(None, -32700, "Parse error"), status_code=400)
+        out = await mcp.handle(msg, mcp_tools)
+        if out is None:
+            return Response(status_code=202)
+        return JSONResponse(out)
+
+    @app.get("/mcp")
+    def mcp_get():
+        # Sin stream de servidor a cliente: este servidor solo responde a POST.
+        return Response(status_code=405, headers={"Allow": "POST"})
+
+    @app.get("/mcp/info", dependencies=[Depends(admin)])
+    def mcp_info(request: Request):
+        return {"url": str(request.base_url).rstrip("/") + "/mcp", "auth": bool(mcp_token),
+                "tools": [{"name": t.name, "title": t.title, "description": t.description}
+                          for t in mcp_tools.values()],
+                "puede_aprobar": os.environ.get("LUDUS_MCP_PUEDE_APROBAR") == "1"}
+
     # ---------- personajes ----------
     @app.get("/personas", dependencies=[Depends(admin)])
     def list_personas():
@@ -67,6 +103,33 @@ def create_app(store: Store | None = None, llm: LLM | None = None, s: Settings |
             raise HTTPException(400, "id no coincide")
         personas.upsert(store, p, actor="api")
         return store.get_persona(pid).model_dump(mode="json")
+
+    @app.get("/personas/{pid}", dependencies=[Depends(admin)])
+    def get_persona(pid: str):
+        p = store.get_persona(pid) or _404()
+        n, rate = governance.agreement(store, pid)
+        return {"persona": p.model_dump(mode="json"), "connections": connections.persona_status(p),
+                "agreement": {"labeled": n, "agreement": rate}, "tokens_today": store.tokens_today(pid)}
+
+    @app.get("/personas/{pid}/diario", dependencies=[Depends(admin)])
+    def persona_diary(pid: str, limit: int = 50):
+        store.get_persona(pid) or _404()
+        return mcp.diary(store, pid, limit)
+
+    @app.get("/personas/{pid}/connections", dependencies=[Depends(admin)])
+    def persona_connections(pid: str):
+        return connections.persona_status(store.get_persona(pid) or _404())
+
+    @app.post("/personas/{pid}/connections/{channel}/check", dependencies=[Depends(admin)])
+    async def check_connection(pid: str, channel: Channel):
+        p = store.get_persona(pid) or _404()
+        r = await connections.check(p, channel)
+        store.audit("operador", "connection_checked", pid, {"canal": channel.value, "ok": r.get("ok", False)})
+        return r
+
+    @app.get("/connections", dependencies=[Depends(admin)])
+    def list_connections():
+        return connections.describe()
 
     @app.post("/personas/{pid}/mode", dependencies=[Depends(admin)])
     def change_mode(pid: str, body: ModeChange):

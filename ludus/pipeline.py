@@ -100,8 +100,9 @@ async def publish_draft(did: str, store: Store, actor: str) -> dict:
         ids = await driver.publish(d["body"], vault.resolve(cfg.credential_ref), reply_to)
     except Exception as e:
         store.update_draft(did, status=FAILED, decided_by=actor)
-        store.audit(actor, "publish_failed", did, {"error": repr(e)})
-        raise LudusError(f"falló la publicación: {e!r}") from e
+        err = vault.redact(repr(e))
+        store.audit(actor, "publish_failed", did, {"error": err})
+        raise LudusError(f"falló la publicación: {err}") from e
     store.update_draft(did, status=PUBLISHED, external_ids=ids, published_at=iso(now()), decided_by=actor)
     store.audit(actor, "published", did, {"canal": channel.value, "ids": ids})
     return store.get_draft(did)

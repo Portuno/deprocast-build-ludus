@@ -36,7 +36,7 @@ Este documento recoge **qué es Ludus y qué queremos que llegue a ser**. Para n
 2. **IAs y conexiones**: cada uno con NaN Builders y sus propios límites de uso.
 3. **Correo electrónico**: un correo propio (en el chat con Gemini se habló de un Gmail para cada uno).
 4. **Gestión de contraseñas**: una bóveda con sus credenciales.
-5. **Redes sociales**: Reddit, X/Twitter, Facebook, YouTube, Instagram, TikTok, Bluesky y LinkedIn (esta última aparece en el chat con Gemini).
+5. **Redes sociales**: Reddit, X/Twitter, Facebook, YouTube, Instagram, TikTok, Bluesky, Threads y LinkedIn. **[L]** Lautaro pidió sumar Threads. LinkedIn aparece en el chat con Gemini.
 6. **Foros**: Forocoches y los que se vayan encontrando.
 
 ## 3. Qué queremos que hagan
@@ -128,6 +128,13 @@ Flujo: `Evento/mandato → Brief → Adaptadores por canal → Reglas → Audito
 - Canal de mandatos.
 - Escalera de confianza.
 - Integración con Deprocast.
+
+## 7 bis. Lo que pidió Lautaro el 12/12/2026
+
+- **[L]** Un cambio profundo de visualización: son personajes con historia y trasfondo. **[v0.2]** Ya hay atrio de personajes y expediente con historia, voz, puertas, diario, encargos y fuentes.
+- **[L]** Un MCP para operar Ludus con otros agentes, mantenido siempre al día. **[v0.2]** `/mcp` con 15 herramientas y un test que obliga a cubrir cada endpoint.
+- **[L]** Armar las conexiones a redes de una en una y sumar Threads. **[v0.2]** Hay registro de conexiones y driver de Threads, y cada puerta se puede probar.
+- **[P]** La ficha de Galturn se completó con material de Corruptópolis (`galturn.js`, frases `gal.*`, `llms.txt`). Los rasgos y la voz son inferencia mía y están marcados en `sources`.
 
 ## 8. Hoja de ruta (propuesta)
 

@@ -25,9 +25,16 @@ Cada personaje es **ficción declarada**, como un influencer virtual. La bio de 
 | 3. Taller | `adapters.py` | Crea el brief canónico, con hechos trazables a una fuente, y lo adapta a cada canal. |
 | 4. Tribunal | `rules.py`, `auditor.py` | Aplica primero las reglas deterministas y después el LLM auditor, con una rúbrica y un veredicto en JSON. |
 | 5. Puerta | `governance.py` | Decide el modo efectivo y la acción: shadow, revisión o publicación. |
-| 6. Salida | `drivers.py` | Publica y retira por API oficial: Bluesky y X por ahora. El resto queda listo para publicación manual. |
+| 6. Salida | `drivers.py` | Publica y retira por API oficial: Bluesky, X y Threads por ahora. El resto queda listo para publicación manual. |
 
-Alrededor están la API (`api.py`), el panel de revisión (`/`), Telegram (`telegram.py`) y el registro de auditoría encadenado por hash (`db.py`).
+Alrededor están:
+
+- la API (`api.py`);
+- el servidor MCP para otros agentes (`mcp.py`);
+- el registro de conexiones (`connections.py`);
+- el panel (`/`);
+- Telegram (`telegram.py`);
+- el registro de auditoría encadenado por hash (`db.py`).
 
 ## Gobernanza
 
@@ -56,7 +63,7 @@ Hay cuatro salvaguardas más:
 
 ```bash
 python3 -m venv .venv && .venv/bin/pip install -e '.[dev]'
-.venv/bin/pytest -q                      # 13 tests
+.venv/bin/pytest -q
 export LUDUS_ADMIN_TOKEN=elige-uno
 .venv/bin/uvicorn app:app --port 8000
 curl -X POST localhost:8000/personas/sync -H "Authorization: Bearer $LUDUS_ADMIN_TOKEN"
@@ -86,12 +93,53 @@ Limitaciones de esta versión en Vercel:
 - **Sin LLM real.** Si no defines `LUDUS_LLM_BASE_URL`, los textos son de demostración.
 - **Telegram.** El webhook funciona, pero con datos temporales una tarjeta puede apuntar a un borrador que ya no existe.
 
+## El panel
+
+- **Atrio:** la galería de personajes, con retrato, epíteto, modo y puertas.
+- **Expediente de cada personaje**, en seis pestañas:
+  - **Historia:** capítulos y vínculos.
+  - **Voz:** citas, rasgos, objetivos y límites.
+  - **Puertas:** las redes, con la opción de probar cada conexión.
+  - **Diario:** lo que escribió y qué pasó con cada borrador.
+  - **Encargar:** pedirle algo nuevo.
+  - **Ficha y fuentes:** el JSON completo y de dónde sale cada dato.
+- **Borradores, Conexiones, Auditoría y Sistema**, este último con los datos para conectar el MCP.
+
+Cada personaje se describe en su ficha (`tenants/*.json`) con estos campos: `epithet`, `summary`, `origin`, `backstory` (capítulos), `traits`, `goals`, `quotes`, `relationships`, `appearance` (retrato, color, glifo y descripción) y `sources`.
+
+## MCP: Ludus para otros agentes
+
+Ludus es un servidor MCP (transporte Streamable HTTP) en `POST /mcp`. Tiene 15 herramientas: `ludus_estado`, `ludus_listar_personajes`, `ludus_ver_personaje`, `ludus_guardar_personaje`, `ludus_sincronizar_personajes`, `ludus_cambiar_modo`, `ludus_diario`, `ludus_conexiones`, `ludus_probar_conexion`, `ludus_encargar`, `ludus_listar_borradores`, `ludus_decidir`, `ludus_retirar`, `ludus_kill_switch` y `ludus_auditoria`.
+
+```bash
+claude mcp add --transport http ludus https://TU-DOMINIO/mcp --header "Authorization: Bearer TU_TOKEN"
+```
+
+- **Token:** `LUDUS_MCP_TOKEN`; si no existe, se usa `LUDUS_ADMIN_TOKEN`.
+- **Límites:** un agente encarga, lee, etiqueta y rechaza. Aprobar borradores pendientes requiere `LUDUS_MCP_PUEDE_APROBAR=1`. Por MCP los modos solo se endurecen, y el kill switch se activa pero no se desactiva.
+- **Al día:** cada endpoint de la API tiene su herramienta (`COVERAGE` en `mcp.py`), y un test falla si falta alguna. Ver `CLAUDE.md`.
+
+## Conexiones
+
+| Red | Estado | Credencial (`LUDUS_SECRET_<REF>` con un JSON) |
+|---|---|---|
+| Bluesky | publica por API | `{"identifier": "...", "app_password": "..."}` |
+| X | publica por API | `{"access_token": "..."}` (OAuth 2.0 de usuario, `tweet.write`) |
+| Threads | publica por API | `{"access_token": "...", "user_id": "opcional"}` (`threads_basic`, `threads_content_publish`) |
+| Reddit, LinkedIn, Facebook, foros | a mano por ahora | se suman de a una |
+| Instagram, TikTok, YouTube | planificadas | necesitan antes el render de vídeo |
+
+En la pestaña **Puertas** de cada personaje, «Probar conexión» comprueba la credencial sin publicar nada. Los errores nunca muestran el token.
+
 ## Endpoints
 
 - `POST /events`: recibe una idea con sus fuentes y lanza el pipeline. Con `reply_to`, genera una respuesta a un contenido concreto.
 - `GET /reviews/pending`, `POST /reviews/{id}/decision`: decisiones `approve`, `edit` o `reject`.
 - `POST /personas/sync`: sincroniza la carpeta de personajes. `PUT /personas/{id}` hace lo mismo por API, pensado para que Deprocast lo llame.
+- `GET /personas/{id}`: devuelve la ficha completa con sus conexiones y métricas. `GET /personas/{id}/diario` devuelve su línea de tiempo.
 - `POST /personas/{id}/mode`: cambia el modo, con el control de promoción.
+- `GET /connections` y `GET /personas/{id}/connections`: muestran el registro de redes y el estado de cada puerta. `POST /personas/{id}/connections/{canal}/check` prueba una credencial.
+- `POST /mcp`: servidor MCP. `GET /retratos/{clave}.svg`: retratos de los personajes.
 - `GET /personas/{id}/agreement`: devuelve el acuerdo entre auditor y humano y los tokens gastados hoy.
 - `POST /drafts/{id}/retract`: retira una publicación.
 - `POST /killswitch`, `GET /status`, `GET /audit`.
@@ -99,7 +147,7 @@ Limitaciones de esta versión en Vercel:
 
 ## Qué falta (siguientes plantas)
 
-1. **Drivers.** Faltan Reddit (app registrada, cuenta marcada como bot), LinkedIn, Facebook/Instagram (Graph API) y YouTube (Data API). TikTok tiene una API de publicación con aprobación previa. Hasta que existan, los borradores de esos canales quedan en `ready_manual`.
+1. **Drivers.** Ya hay de Bluesky, X y Threads. Faltan Reddit (app registrada, cuenta marcada como bot), LinkedIn, Facebook/Instagram (Graph API) y YouTube (Data API). TikTok tiene una API de publicación con aprobación previa. Hasta que existan, los borradores de esos canales quedan en `ready_manual`.
 2. **Vídeo.** Hoy los adaptadores de YouTube, TikTok e Instagram generan guiones por escena. Falta el render: TTS, subtítulos y FFmpeg en 9:16, más la etiqueta de contenido generado por IA de cada plataforma.
 3. **Sensores.** Lectura de RSS y feeds para que los eventos lleguen solos y no solo por `POST /events`.
 4. **Calendario.** Publicación programada dentro de las horas activas de cada personaje.

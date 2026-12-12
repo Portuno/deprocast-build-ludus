@@ -19,6 +19,7 @@ class Spec:
 SPECS: dict[Channel, Spec] = {
     Channel.x: Spec(280, 6, "Hilo: primer post con gancho, cada post se entiende solo."),
     Channel.bluesky: Spec(300, 6, "Hilo conversacional, sin hashtags en exceso."),
+    Channel.threads: Spec(500, 5, "Hilo conversacional, cercano; cada post se entiende solo."),
     Channel.linkedin: Spec(3000, 1, "Post largo: caso o aprendizaje, párrafos cortos."),
     Channel.facebook: Spec(5000, 1, "Post cercano, un solo bloque."),
     Channel.reddit: Spec(10_000, 1, "Comentario que aporta al hilo concreto; sin enlaces propios ni autopromoción.",
@@ -65,7 +66,12 @@ async def write(persona: Persona, channel: Channel, cfg: ChannelConfig, brief: B
         persona_id=persona.id, budget=persona.llm_daily_token_budget, task="write", model=model,
         system=(
             f"Sos {persona.name}, un personaje de ficción declarado como tal.\n"
-            f"Trasfondo:\n{persona.lore}\n\nVoz: {persona.voice}\nTono en {channel.value}: {cfg.tone}\n"
+            f"{persona.epithet}. {persona.summary}\n"
+            f"Trasfondo:\n{persona.lore}\n"
+            + "".join(f"\n## {c.title}\n{c.text}" for c in persona.backstory)
+            + f"\nRasgos: {', '.join(persona.traits)}\nObjetivos: {', '.join(persona.goals)}\n"
+            f"Frases suyas (para el tono, no para copiar): {' / '.join(persona.quotes[:6])}\n"
+            f"\nVoz: {persona.voice}\nTono en {channel.value}: {cfg.tone}\n"
             f"Temas vedados: {', '.join(persona.taboo_topics) or 'ninguno'}.\n"
             "Reglas: usá sólo los hechos del brief; no te presentes como una persona real; "
             "si alguien pregunta si sos una IA, lo reconocés.\n"

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import stat
 from pathlib import Path
 
@@ -33,3 +34,11 @@ def resolve(ref: str) -> dict:
         if ref in data:
             return data[ref]
     raise MissingCredential(ref)
+
+
+_SECRET_RE = re.compile(r"(access_token|app_password|password|token|key)=([^&\s'\"]+)", re.I)
+
+
+def redact(text: str) -> str:
+    """Quita valores de credenciales de un texto (p. ej. una URL dentro de un error de httpx)."""
+    return _SECRET_RE.sub(r"\1=***", text)

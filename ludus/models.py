@@ -25,6 +25,7 @@ def strictest(*modes: Mode | None) -> Mode:
 class Channel(str, Enum):
     x = "x"
     bluesky = "bluesky"
+    threads = "threads"
     reddit = "reddit"
     linkedin = "linkedin"
     facebook = "facebook"
@@ -50,11 +51,45 @@ class ChannelConfig(BaseModel):
     tone: str = ""
 
 
+class Appearance(BaseModel):
+    """Cómo se ve el personaje en el panel."""
+
+    portrait: str = ""  # clave de un retrato embebido (ludus/portraits.py) o URL de imagen
+    color: str = "#c9a227"  # color de acento
+    glyph: str = ""  # una o dos letras/símbolo para el emblema si no hay retrato
+    description: str = ""  # descripción física para generar imágenes o vídeo
+
+
+class Relationship(BaseModel):
+    """Relación dentro de la ficción. No implica interacción en redes."""
+
+    persona_id: str
+    kind: str  # mentor, rival, aliado, creación…
+    note: str = ""
+
+
+class Chapter(BaseModel):
+    """Un capítulo del trasfondo: origen, giro, secreto…"""
+
+    title: str
+    text: str
+
+
 class Persona(BaseModel):
     id: str = Field(pattern=r"^[a-z0-9_]+$")
     name: str
     mode: Mode = Mode.SHADOW
-    lore: str = ""  # System Profile exportado de Deprocast
+    epithet: str = ""  # «el consejero de las sombras»
+    summary: str = ""  # una o dos frases: quién es
+    origin: str = ""  # de dónde viene (lugar, época, universo)
+    lore: str = ""  # System Profile exportado de Deprocast (va al prompt)
+    backstory: list[Chapter] = Field(default_factory=list)
+    traits: list[str] = Field(default_factory=list)
+    goals: list[str] = Field(default_factory=list)
+    quotes: list[str] = Field(default_factory=list)
+    relationships: list[Relationship] = Field(default_factory=list)
+    appearance: Appearance = Field(default_factory=Appearance)
+    sources: list[str] = Field(default_factory=list)  # de dónde sale cada dato del personaje
     voice: str = ""
     # Texto de divulgación: va en la bio de cada perfil y como pie en Reddit/foros.
     disclosure: str

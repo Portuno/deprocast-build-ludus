@@ -1,4 +1,8 @@
-"""Panel web de Ludus. Va embebido en un módulo Python para que viaje siempre con la función."""
+"""Panel web de Ludus. Va embebido en un módulo Python para que viaje siempre con la función.
+
+Todo el contenido de los personajes se pinta con textContent: las fichas pueden llegar
+por MCP desde otros agentes y nunca se interpretan como HTML.
+"""
 
 HTML = r"""<!DOCTYPE html>
 <html lang="es">
@@ -7,213 +11,427 @@ HTML = r"""<!DOCTYPE html>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Ludus</title>
 <style>
-  :root { --bg:#f6f5f2; --card:#fff; --ink:#1d1d1b; --muted:#6b6a66; --line:#e3e1dc; --ok:#1f7a4d; --bad:#b3261e; --warn:#8a5a00; --accent:#3b4cca; }
-  @media (prefers-color-scheme: dark) { :root { --bg:#161615; --card:#201f1d; --ink:#eceae5; --muted:#9a988f; --line:#34332f; --warn:#e0a537; --accent:#8b97ff; } }
-  * { box-sizing:border-box } body { margin:0; font:15px/1.5 system-ui, sans-serif; background:var(--bg); color:var(--ink) }
-  header { display:flex; gap:10px; align-items:center; padding:12px 20px; border-bottom:1px solid var(--line); flex-wrap:wrap }
-  h1 { font-size:18px; margin:0 } nav { display:flex; gap:4px; margin-right:auto; flex-wrap:wrap }
-  nav button { border:none; background:none; color:var(--muted) } nav button.on { color:var(--ink); background:var(--card); border:1px solid var(--line) }
-  main { max-width:900px; margin:0 auto; padding:20px }
-  button, select, input, textarea { font:inherit; padding:6px 12px; border-radius:8px; border:1px solid var(--line); background:var(--card); color:var(--ink) }
-  button { cursor:pointer } button.primary { background:var(--accent); border-color:var(--accent); color:#fff }
-  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px; margin-bottom:14px }
-  .meta { color:var(--muted); font-size:13px; display:flex; gap:10px; flex-wrap:wrap; align-items:center }
-  .ok { color:var(--ok) } .bad { color:var(--bad) }
-  textarea { width:100%; min-height:90px; margin:8px 0; background:var(--bg) }
-  .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center } .approve { border-color:var(--ok) } .reject { border-color:var(--bad) }
-  #kill.on { background:var(--bad); color:#fff; border-color:var(--bad) } .empty { color:var(--muted); text-align:center; padding:40px }
-  .banner { background:var(--card); border:1px solid var(--warn); color:var(--warn); border-radius:10px; padding:8px 12px; margin-bottom:14px; font-size:13px }
-  .chip { display:inline-flex; gap:6px; align-items:center; border:1px solid var(--line); border-radius:999px; padding:3px 10px; font-size:13px }
-  label { display:block; font-size:13px; color:var(--muted); margin-top:10px } input[type=text], input[type=url], select.full { width:100% }
-  pre { white-space:pre-wrap; font-size:12px; color:var(--muted); margin:4px 0 0 }
+  :root {
+    --bg:#0f0f13; --bg2:#16161c; --card:#1b1b22; --line:#2b2a33; --ink:#ece6d8; --muted:#9a968b; --faint:#6d6a63;
+    --gold:#c9a227; --ok:#5fb889; --bad:#e0675c; --warn:#e3a843; --acc:#c9a227;
+    --serif: "Iowan Old Style","Palatino Linotype",Palatino,"Book Antiqua",Georgia,serif;
+  }
+  @media (prefers-color-scheme: light) {
+    :root { --bg:#f4f0e6; --bg2:#ebe5d7; --card:#fffdf8; --line:#ddd5c4; --ink:#22201b; --muted:#6c675c; --faint:#8a8476; --ok:#2e7d55; --bad:#b3392f; --warn:#94620a; --gold:#8f6f0c; }
+    .epi, .chapter .num { color:color-mix(in srgb, var(--c) 55%, #000) !important } body .mode.SHADOW { color:#6457b0 }
+  }
+  * { box-sizing:border-box }
+  body { margin:0; font:15px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif; background:var(--bg); color:var(--ink) }
+  a { color:inherit }
+  header { position:sticky; top:0; z-index:5; display:flex; gap:18px; align-items:center; padding:12px 24px;
+           background:color-mix(in srgb, var(--bg) 88%, transparent); backdrop-filter:blur(8px); border-bottom:1px solid var(--line); flex-wrap:wrap }
+  .brand { font-family:var(--serif); letter-spacing:.32em; font-size:18px; text-decoration:none; color:var(--gold) }
+  nav { display:flex; gap:2px; margin-right:auto; flex-wrap:wrap }
+  nav a { text-decoration:none; color:var(--muted); padding:6px 12px; border-radius:8px; font-size:14px }
+  nav a.on { color:var(--ink); background:var(--card) }
+  main { max-width:1080px; margin:0 auto; padding:28px 24px 80px }
+  button, select, input, textarea { font:inherit; color:var(--ink); background:var(--card); border:1px solid var(--line); border-radius:8px; padding:7px 12px }
+  button { cursor:pointer } button:hover:not(:disabled) { border-color:var(--faint) } button:disabled { opacity:.35; cursor:not-allowed }
+  button.primary { background:var(--acc); border-color:var(--acc); color:#16130a; font-weight:600 }
+  button.danger { border-color:var(--bad); color:var(--bad) } button.on.danger { background:var(--bad); color:#fff }
+  textarea { width:100%; min-height:90px; resize:vertical } input[type=text], input[type=url], textarea, select.full { width:100% }
+  h1, h2, h3 { font-family:var(--serif); font-weight:500; margin:0 } h2 { font-size:28px } h3 { font-size:20px }
+  .lede { color:var(--muted); margin:6px 0 24px; max-width:640px }
+  .muted { color:var(--muted) } .faint { color:var(--faint); font-size:13px }
+  .row { display:flex; gap:10px; flex-wrap:wrap; align-items:center }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:18px }
+  .banner { border:1px solid color-mix(in srgb, var(--warn) 55%, transparent); color:var(--warn); border-radius:10px; padding:8px 12px; margin-bottom:18px; font-size:13px }
+  .banner ul { margin:0; padding-left:18px }
+  .empty { color:var(--muted); text-align:center; padding:48px 0 }
+  label.f { display:block; font-size:13px; color:var(--muted); margin:12px 0 4px }
+
+  /* atrio */
+  .grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(300px, 1fr)); gap:18px }
+  .pcard { position:relative; overflow:hidden; display:flex; gap:16px; padding:18px; cursor:pointer; text-decoration:none; transition:transform .15s, border-color .15s }
+  .pcard:hover { transform:translateY(-2px); border-color:var(--c) }
+  .pcard::before { content:""; position:absolute; inset:0; background:radial-gradient(circle at 0% 0%, color-mix(in srgb, var(--c) 22%, transparent), transparent 60%); pointer-events:none }
+  .pcard .name { font-family:var(--serif); font-size:21px; line-height:1.2 }
+  .pcard .epi { font-family:var(--serif); font-style:italic; color:var(--c); font-size:14px; margin:2px 0 8px }
+  .pcard .sum { color:var(--muted); font-size:14px; display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden }
+  .portrait { flex:none; width:84px; height:110px; border-radius:10px; background:color-mix(in srgb, var(--c) 14%, var(--bg2)); border:1px solid color-mix(in srgb, var(--c) 40%, var(--line)); display:grid; place-items:center; overflow:hidden }
+  .portrait img { width:100%; height:100%; object-fit:cover; object-position:top }
+  .portrait .glyph { font-family:var(--serif); font-size:40px; color:var(--c) }
+  .portrait.big { width:200px; height:270px; border-radius:16px }
+  .portrait.big .glyph { font-size:96px }
+  .portrait.mini { width:36px; height:46px; border-radius:7px } .portrait.mini .glyph { font-size:18px }
+  .mode { display:inline-flex; gap:6px; align-items:center; font-size:12px; border:1px solid var(--line); border-radius:999px; padding:2px 10px; color:var(--muted) }
+  .mode i { width:7px; height:7px; border-radius:50%; background:currentColor }
+  .mode.SHADOW { color:#a59ed6 } .mode.SUPERVISED { color:var(--warn) } .mode.AUTONOMOUS { color:var(--ok) } .mode.PAUSED { color:var(--faint) }
+  .doors { display:flex; gap:5px; margin-top:10px; flex-wrap:wrap }
+  .door { font-size:11px; padding:1px 7px; border-radius:5px; border:1px solid var(--line); color:var(--faint) }
+  .door.live { color:var(--ok); border-color:color-mix(in srgb, var(--ok) 45%, transparent) }
+  .door.half { color:var(--warn); border-color:color-mix(in srgb, var(--warn) 45%, transparent) }
+
+  /* expediente */
+  .hero { position:relative; display:flex; gap:28px; align-items:flex-start; padding:28px; border-radius:20px; overflow:hidden; flex-wrap:wrap }
+  .hero::before { content:""; position:absolute; inset:0; background:radial-gradient(ellipse at 10% 0%, color-mix(in srgb, var(--c) 28%, transparent), transparent 65%); pointer-events:none }
+  .hero > * { position:relative } .hero .info { flex:1; min-width:260px }
+  .hero h2 { font-size:40px; line-height:1.1 } .hero .epi { font-family:var(--serif); font-style:italic; color:var(--c); font-size:19px; margin:4px 0 12px }
+  .stats { display:flex; gap:22px; margin-top:18px; flex-wrap:wrap }
+  .stat b { display:block; font-family:var(--serif); font-size:24px; font-weight:500 } .stat span { font-size:12px; color:var(--muted) }
+  .tabs { display:flex; gap:4px; margin:26px 0 18px; border-bottom:1px solid var(--line); flex-wrap:wrap }
+  .tabs button { border:none; background:none; color:var(--muted); border-bottom:2px solid transparent; border-radius:0; padding:8px 14px }
+  .tabs button.on { color:var(--ink); border-bottom-color:var(--c) }
+  .chapters { position:relative; margin-left:14px; padding-left:28px; border-left:1px solid color-mix(in srgb, var(--c) 45%, var(--line)) }
+  .chapter { position:relative; margin-bottom:26px }
+  .chapter .num { position:absolute; left:-46px; top:0; width:36px; height:36px; border-radius:50%; display:grid; place-items:center; font-family:var(--serif); background:var(--bg); border:1px solid var(--c); color:var(--c); font-size:14px }
+  .chapter h3 { margin-bottom:6px } .chapter p { margin:0; max-width:680px }
+  .quote { font-family:var(--serif); font-size:20px; line-height:1.4; border-left:3px solid var(--c); padding:4px 0 4px 18px; margin:0 0 18px }
+  .tags { display:flex; gap:8px; flex-wrap:wrap } .tag { border:1px solid var(--line); border-radius:999px; padding:4px 12px; font-size:14px }
+  .cols { display:grid; grid-template-columns:repeat(auto-fit, minmax(280px, 1fr)); gap:18px }
+  .gate { display:grid; grid-template-columns:110px 1fr auto; gap:12px; align-items:center; padding:12px 0; border-bottom:1px solid var(--line) }
+  .gate:last-child { border-bottom:none }
+  .tl { border-left:1px solid var(--line); margin-left:8px; padding-left:20px }
+  .tl .it { position:relative; margin-bottom:16px } .tl .it::before { content:""; position:absolute; left:-25px; top:8px; width:9px; height:9px; border-radius:50%; background:var(--c) }
+  .ok { color:var(--ok) } .bad { color:var(--bad) } .warn { color:var(--warn) }
+  .draft textarea { background:var(--bg2); margin:10px 0 }
+  pre.code { background:var(--bg2); border:1px solid var(--line); border-radius:10px; padding:12px; overflow:auto; font-size:13px; white-space:pre-wrap; word-break:break-all }
+  table { width:100%; border-collapse:collapse; font-size:14px } td, th { text-align:left; padding:10px 8px; border-bottom:1px solid var(--line); vertical-align:top } th { color:var(--muted); font-weight:500 }
+  @media (max-width:640px) { header { position:static; padding:12px 16px; gap:10px } main { padding:18px 14px 60px } .hero { padding:18px } .hero h2 { font-size:30px } .portrait.big { width:140px; height:190px } .gate { grid-template-columns:1fr } }
 </style>
 </head>
 <body>
 <header>
-  <h1>🏛 Ludus</h1>
-  <nav id="tabs">
-    <button data-tab="drafts" class="on">Borradores</button>
-    <button data-tab="idea">Nueva idea</button>
-    <button data-tab="personas">Personajes</button>
-    <button data-tab="audit">Auditoría</button>
+  <a class="brand" href="#/">LUDUS</a>
+  <nav id="nav">
+    <a href="#/" data-r="">Atrio</a>
+    <a href="#/borradores" data-r="borradores">Borradores <span id="npend" class="faint"></span></a>
+    <a href="#/conexiones" data-r="conexiones">Conexiones</a>
+    <a href="#/auditoria" data-r="auditoria">Auditoría</a>
+    <a href="#/sistema" data-r="sistema">Sistema</a>
   </nav>
-  <button id="kill">Kill switch</button>
+  <button id="kill" class="danger" title="Detiene toda generación y publicación">Kill switch</button>
   <button id="token">Token</button>
 </header>
 <main>
   <div id="banners"></div>
-  <section id="drafts">
-    <div class="row" style="margin-bottom:14px">
-      <select id="view"><option value="">Todos</option><option value="pending_review">Pendientes</option><option value="shadowed">Shadow</option>
-        <option value="ready_manual">Listos para publicar a mano</option><option value="published">Publicados</option>
-        <option value="rejected">Rechazados</option><option value="expired">Caducados</option></select>
-      <button id="reload">Actualizar</button>
-    </div>
-    <div id="list"></div>
-  </section>
-  <section id="idea" hidden>
-    <div class="card">
-      <label>Personaje</label><select id="ev-persona" class="full"></select>
-      <label>Idea o evento</label><textarea id="ev-idea" placeholder="Qué querés que el personaje cuente"></textarea>
-      <label>Fuente (URL, opcional)</label><input id="ev-url" type="url" placeholder="https://…">
-      <label>Dato de la fuente (opcional)</label><input id="ev-fact" type="text">
-      <label>Canales</label><div id="ev-channels" class="row"></div>
-      <div class="row" style="margin-top:14px"><button class="primary" id="ev-send">Generar borradores</button><span id="ev-msg" class="meta"></span></div>
-    </div>
-  </section>
-  <section id="personas" hidden><div id="plist"></div></section>
-  <section id="audit" hidden><div id="alist"></div></section>
+  <div id="view"></div>
 </main>
 <script>
 const $ = s => document.querySelector(s);
 const tok = () => localStorage.getItem("ludus_token") || "";
-const MODES = ["SHADOW", "SUPERVISED", "AUTONOMOUS", "PAUSED"];
-let personas = [];
+const MODES = { SHADOW: "En las sombras", SUPERVISED: "Bajo tutela", AUTONOMOUS: "Por su cuenta", PAUSED: "En reposo" };
+const MODE_HELP = { SHADOW: "Escribe y se autoevalúa, pero nunca publica.", SUPERVISED: "Cada borrador espera tu aprobación.",
+  AUTONOMOUS: "Publica solo si pasa reglas y auditor; si duda, te pregunta.", PAUSED: "No hace nada." };
+const STATUS = { pending_review: "Pendiente", shadowed: "En las sombras", ready_manual: "Listo para publicar a mano", published: "Publicado",
+  rejected: "Rechazado", expired: "Caducado", failed: "Falló", retracted: "Retirado" };
+const ROMAN = ["I","II","III","IV","V","VI","VII","VIII","IX","X","XI","XII"];
+let state = { personas: [], status: {} };
+
 async function api(path, opts = {}) {
   const r = await fetch(path, { ...opts, headers: { "Content-Type": "application/json", Authorization: "Bearer " + tok() } });
   const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(typeof j.detail === "string" ? j.detail : (JSON.stringify(j.detail) || r.status));
+  if (!r.ok) throw new Error(typeof j.detail === "string" ? j.detail : (j.detail ? JSON.stringify(j.detail) : "HTTP " + r.status));
   return j;
 }
-function el(tag, props = {}, ...kids) { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; }
-function show(tab) {
-  for (const b of document.querySelectorAll("#tabs button")) b.classList.toggle("on", b.dataset.tab === tab);
-  for (const s of document.querySelectorAll("main section")) s.hidden = s.id !== tab;
-  ({ drafts: loadDrafts, idea: loadIdea, personas: loadPersonas, audit: loadAudit })[tab]();
+function el(tag, props = {}, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (k === "style" && typeof v === "object") Object.assign(e.style, v);
+    else if (k.startsWith("--")) e.style.setProperty(k, v);
+    else if (k === "class") e.className = v;
+    else e[k] = v;
+  }
+  e.append(...kids.flat().filter(k => k !== null && k !== undefined && k !== false));
+  return e;
 }
-const fail = (box, e) => box.replaceChildren(el("p", { className: "empty", textContent: "Error: " + e.message }));
+const color = p => (p.appearance && /^#[0-9a-f]{3,8}$/i.test(p.appearance.color)) ? p.appearance.color : "#c9a227";
+function portrait(p, size = "") {
+  const a = p.appearance || {}, box = el("div", { class: "portrait " + size, "--c": color(p) });
+  let src = "";
+  if (a.portrait && /^https:\/\//.test(a.portrait)) src = a.portrait;
+  else if (a.portrait && /^[a-z0-9_]+$/.test(a.portrait)) src = "/retratos/" + a.portrait + ".svg";
+  if (src) { const img = el("img", { src, alt: p.name }); img.onerror = () => img.replaceWith(glyph(p)); box.append(img); }
+  else box.append(glyph(p));
+  return box;
+}
+const glyph = p => el("span", { class: "glyph", textContent: (p.appearance && p.appearance.glyph) || p.name.split(/\s+/).map(w => w[0]).slice(0, 2).join("") });
+const modeBadge = m => el("span", { class: "mode " + m, title: MODE_HELP[m] || "" }, el("i"), MODES[m] || m);
+function doors(p) {
+  return el("div", { class: "doors" }, Object.entries(p.channels).filter(([, c]) => c.enabled).map(([ch, c]) =>
+    el("span", { class: "door " + (c.profile_disclosed ? "live" : "half"), title: c.profile_disclosed ? "bio declarada" : "falta declarar la ficción en la bio: queda en las sombras", textContent: ch })));
+}
+const fail = e => el("p", { class: "empty", textContent: "Error: " + e.message });
 
 async function loadStatus() {
   try {
-    const st = await api("/status");
+    const st = state.status = await api("/status");
     $("#kill").classList.toggle("on", st.kill_switch);
+    $("#kill").textContent = st.kill_switch ? "Kill switch ACTIVO" : "Kill switch";
+    $("#npend").textContent = st.pending ? "· " + st.pending : "";
     const b = [];
+    if (st.kill_switch) b.push("Kill switch activo: ningún personaje genera ni publica.");
     if (st.llm === "simulado") b.push("LLM simulado: los textos son de demostración. Configurá LUDUS_LLM_BASE_URL para usar un modelo real.");
-    if (st.storage_ephemeral) b.push("Almacenamiento temporal: los datos viven en /tmp y se borran cuando Vercel reinicia la función.");
-    if (!st.auth) b.push("Sin LUDUS_ADMIN_TOKEN: cualquiera con la URL puede operar este panel.");
-    $("#banners").replaceChildren(...b.map(t => el("div", { className: "banner", textContent: t })));
-  } catch (e) { $("#banners").replaceChildren(el("div", { className: "banner", textContent: "Sin acceso: " + e.message + ". Usá el botón Token." })); }
+    if (st.storage_ephemeral) b.push("Almacenamiento temporal: lo que cambies aquí se borra cuando Vercel reinicia la función. La ficha permanente de cada personaje vive en tenants/*.json.");
+    if (!st.auth) b.push("Sin LUDUS_ADMIN_TOKEN: cualquiera con la URL puede operar este panel y el MCP.");
+    $("#banners").replaceChildren(...(b.length ? [el("div", { class: "banner" }, el("ul", {}, b.map(t => el("li", { textContent: t }))))] : []));
+  } catch (e) { $("#banners").replaceChildren(el("div", { class: "banner", textContent: "Sin acceso: " + e.message + ". Usá el botón Token." })); }
 }
 
-async function loadDrafts() {
-  const list = $("#list"); list.replaceChildren();
-  let drafts;
-  try { drafts = await api("/drafts?status=" + $("#view").value); } catch (e) { return fail(list, e); }
-  if (!drafts.length) { list.append(el("p", { className: "empty", textContent: "Todavía no hay borradores. Probá en «Nueva idea»." })); return; }
-  for (const d of drafts) {
-    const v = d.verdict;
-    const ta = el("textarea", { value: d.body.join("\n---\n"), readOnly: d.status !== "pending_review" });
-    const meta = el("div", { className: "meta" },
-      el("b", { textContent: d.persona_id }), el("span", { className: "chip", textContent: d.channel }), el("span", { textContent: d.mode }),
-      el("span", { className: v.passed ? "ok" : "bad", textContent: `${v.by}: ${v.passed ? "OK" : "FALLA"} ${v.score.toFixed(2)}` }),
-      el("span", { textContent: v.violations.join(", ") }), el("span", { className: "chip", textContent: d.status }));
-    const send = async (decision, withBody) => {
-      const body = { decision, actor: "panel" };
-      if (withBody) body.body = ta.value.split("\n---\n");
-      if (decision === "reject" && d.status === "pending_review") body.feedback = prompt("Motivo (opcional):") || "";
-      try { await api(`/reviews/${d.id}/decision`, { method: "POST", body: JSON.stringify(body) }); loadDrafts(); loadStatus(); }
-      catch (e) { alert(e.message); }
-    };
-    const actions = el("div", { className: "row" });
-    if (d.status === "pending_review") {
-      const edited = () => ta.value !== d.body.join("\n---\n");
-      actions.append(el("button", { className: "approve", textContent: "Aprobar", onclick: () => send(edited() ? "edit" : "approve", edited()) }),
-                     el("button", { className: "reject", textContent: "Rechazar", onclick: () => send("reject") }));
-    } else if (d.status === "shadowed") {
-      actions.append(el("span", { className: "meta", textContent: d.human_label ? "Etiqueta: " + d.human_label + " · cambiar:" : "¿Lo habrías publicado?" }),
-                     el("button", { className: "approve", textContent: "Sí", onclick: () => send("approve") }),
-                     el("button", { className: "reject", textContent: "No", onclick: () => send("reject") }));
-    }
-    if (v.rationale) actions.append(el("span", { className: "meta", textContent: "Auditor: " + v.rationale }));
-    list.append(el("div", { className: "card" }, meta, ta, actions));
+/* ---------- Atrio ---------- */
+async function viewAtrio(v) {
+  let ps; try { ps = state.personas = await api("/personas"); } catch (e) { return v.append(fail(e)); }
+  v.append(el("h2", { textContent: "Los personajes" }),
+    el("p", { class: "lede", textContent: "Cada uno con su historia, su voz y sus puertas al mundo. Entrá a su expediente para leerlo, encargarle algo o ver qué escribió." }));
+  if (!ps.length) return v.append(el("p", { class: "empty", textContent: "No hay personajes. Sincronizá tenants/ desde Sistema." }));
+  v.append(el("div", { class: "grid" }, ps.map(p => el("a", { class: "card pcard", href: "#/p/" + p.id, "--c": color(p) },
+    portrait(p),
+    el("div", {}, el("div", { class: "name", textContent: p.name }), p.epithet ? el("div", { class: "epi", textContent: p.epithet }) : null,
+      modeBadge(p.mode), el("p", { class: "sum", textContent: p.summary || "Sin resumen todavía." }), doors(p))))));
+}
+
+/* ---------- Expediente ---------- */
+async function viewPersona(v, pid, tab = "historia") {
+  let f; try { f = await api("/personas/" + pid); } catch (e) { return v.append(fail(e)); }
+  const p = f.persona, c = color(p);
+  const modeSel = el("select", {}, Object.keys(MODES).map(m => el("option", { value: m, textContent: MODES[m] + " · " + m, selected: m === p.mode })));
+  modeSel.onchange = async () => {
+    try { await api(`/personas/${pid}/mode`, { method: "POST", body: JSON.stringify({ mode: modeSel.value, actor: "panel" }) }); }
+    catch (e) { alert("No se puede: " + e.message); }
+    route();
+  };
+  let drafts = []; try { drafts = await api("/personas/" + pid + "/diario?limit=200"); } catch {}
+  const count = s => drafts.filter(d => d.estado === s).length;
+  v.append(el("div", { class: "card hero", "--c": c },
+    portrait(p, "big"),
+    el("div", { class: "info" },
+      el("h2", { textContent: p.name }), p.epithet ? el("div", { class: "epi", textContent: p.epithet }) : null,
+      el("div", { class: "row" }, modeBadge(p.mode), modeSel),
+      el("p", { class: "faint", textContent: MODE_HELP[p.mode] }),
+      el("p", { textContent: p.summary || "" }),
+      p.origin ? el("p", { class: "muted", textContent: "Origen · " + p.origin }) : null,
+      el("div", { class: "stats" },
+        el("div", { class: "stat" }, el("b", { textContent: drafts.length }), el("span", { textContent: "borradores" })),
+        el("div", { class: "stat" }, el("b", { textContent: count("published") + count("ready_manual") }), el("span", { textContent: "publicados" })),
+        el("div", { class: "stat" }, el("b", { textContent: count("pending_review") }), el("span", { textContent: "esperan tu firma" })),
+        el("div", { class: "stat" }, el("b", { textContent: f.agreement.labeled ? Math.round(f.agreement.agreement * 100) + "%" : "—" }), el("span", { textContent: `acuerdo con el auditor (${f.agreement.labeled})` })),
+        el("div", { class: "stat" }, el("b", { textContent: f.tokens_today }), el("span", { textContent: "tokens hoy / " + p.llm_daily_token_budget }))))));
+
+  const TABS = { historia: "Historia", voz: "Voz", puertas: "Puertas", diario: "Diario", encargo: "Encargar", ficha: "Ficha y fuentes" };
+  const body = el("div");
+  v.append(el("div", { class: "tabs", "--c": c }, Object.entries(TABS).map(([k, t]) =>
+    el("button", { class: k === tab ? "on" : "", textContent: t, onclick: () => { location.hash = `#/p/${pid}/${k}`; } }))), body);
+  ({ historia: tabHistoria, voz: tabVoz, puertas: tabPuertas, diario: tabDiario, encargo: tabEncargo, ficha: tabFicha })[tab](body, p, f, drafts);
+}
+
+function tabHistoria(b, p) {
+  if (!p.backstory.length) b.append(el("p", { class: "empty", textContent: "Su historia todavía no está escrita. Agregá capítulos en «backstory» de su ficha." }));
+  else b.append(el("div", { class: "chapters", "--c": color(p) }, p.backstory.map((ch, i) =>
+    el("div", { class: "chapter" }, el("span", { class: "num", textContent: ROMAN[i] || i + 1 }), el("h3", { textContent: ch.title }), el("p", { textContent: ch.text })))));
+  if (p.relationships.length) {
+    const names = Object.fromEntries(state.personas.map(x => [x.id, x.name]));
+    b.append(el("h3", { textContent: "Vínculos", style: { margin: "18px 0 10px" } }),
+      el("div", { class: "cols" }, p.relationships.map(r => el("a", { class: "card", href: "#/p/" + r.persona_id, style: { textDecoration: "none" } },
+        el("div", { class: "faint", textContent: r.kind }), el("b", { textContent: names[r.persona_id] || r.persona_id }), r.note ? el("p", { class: "muted", textContent: r.note }) : null))),
+      el("p", { class: "faint", textContent: "Los vínculos existen en la ficción. En redes, los personajes no se responden ni se amplifican entre sí." }));
   }
 }
 
-async function fetchPersonas() { personas = await api("/personas"); return personas; }
-
-async function loadIdea() {
-  try { await fetchPersonas(); } catch (e) { $("#ev-msg").textContent = e.message; return; }
-  const sel = $("#ev-persona"); const prev = sel.value;
-  sel.replaceChildren(...personas.map(p => el("option", { value: p.id, textContent: `${p.name} (${p.mode})` })));
-  if (prev) sel.value = prev;
-  renderChannels();
+function tabVoz(b, p) {
+  const c = color(p);
+  if (p.quotes.length) b.append(el("div", { "--c": c, style: { marginBottom: "26px" } }, p.quotes.map(q => el("blockquote", { class: "quote", textContent: "«" + q + "»" }))));
+  b.append(el("div", { class: "cols" },
+    el("div", { class: "card" }, el("h3", { textContent: "Cómo habla" }), el("p", { class: "muted", textContent: p.voice || "Sin definir." })),
+    el("div", { class: "card" }, el("h3", { textContent: "Rasgos" }), p.traits.length ? el("div", { class: "tags", style: { marginTop: "10px" } }, p.traits.map(t => el("span", { class: "tag", textContent: t }))) : el("p", { class: "muted", textContent: "Sin definir." })),
+    el("div", { class: "card" }, el("h3", { textContent: "Qué busca" }), p.goals.length ? el("ul", {}, p.goals.map(g => el("li", { textContent: g }))) : el("p", { class: "muted", textContent: "Pendiente de definir." })),
+    el("div", { class: "card" }, el("h3", { textContent: "Límites" }),
+      el("p", { class: "muted", textContent: "Temas vedados: " + (p.taboo_topics.join(", ") || "ninguno") }),
+      el("p", { class: "muted", textContent: "Se declara así: " + p.disclosure }))));
 }
-function renderChannels() {
-  const p = personas.find(x => x.id === $("#ev-persona").value);
-  const box = $("#ev-channels"); box.replaceChildren();
-  if (!p) return;
-  for (const [ch, c] of Object.entries(p.channels).filter(([, c]) => c.enabled)) {
-    box.append(el("label", { className: "chip" }, el("input", { type: "checkbox", checked: true, value: ch }), ch));
-  }
-}
-$("#ev-persona").onchange = renderChannels;
-$("#ev-send").onclick = async () => {
-  const idea = $("#ev-idea").value.trim();
-  if (!idea) { $("#ev-msg").textContent = "Escribí una idea."; return; }
-  const url = $("#ev-url").value.trim(), fact = $("#ev-fact").value.trim();
-  const channels = [...document.querySelectorAll("#ev-channels input:checked")].map(i => i.value);
-  const body = { persona_id: $("#ev-persona").value, idea, channels, sources: url ? [{ url, title: "", facts: fact ? [fact] : [] }] : [] };
-  $("#ev-msg").textContent = "Generando…";
-  try {
-    const out = await api("/events", { method: "POST", body: JSON.stringify(body) });
-    $("#ev-msg").textContent = out.length ? `${out.length} borrador(es) creados.` : "No se generó nada (kill switch, personaje en pausa o presupuesto agotado).";
-    if (out.length) { $("#ev-idea").value = ""; $("#view").value = ""; setTimeout(() => show("drafts"), 600); }
-  } catch (e) { $("#ev-msg").textContent = "Error: " + e.message; }
-};
 
-async function loadPersonas() {
-  const box = $("#plist"); box.replaceChildren();
-  try { await fetchPersonas(); } catch (e) { return fail(box, e); }
-  box.append(el("div", { className: "row", style: "margin-bottom:14px" },
-    el("button", { textContent: "Sincronizar carpeta tenants/", onclick: async () => { try { const r = await api("/personas/sync", { method: "POST" }); alert("Cargados: " + r.loaded.join(", ") + (Object.keys(r.errors).length ? "\nErrores: " + JSON.stringify(r.errors) : "")); loadPersonas(); } catch (e) { alert(e.message); } } })));
-  for (const p of personas) {
-    let ag = {};
-    try { ag = await api(`/personas/${p.id}/agreement`); } catch {}
-    const mode = el("select", {}, ...MODES.map(m => el("option", { value: m, textContent: m, selected: m === p.mode })));
-    mode.onchange = async () => {
-      try { await api(`/personas/${p.id}/mode`, { method: "POST", body: JSON.stringify({ mode: mode.value, actor: "panel" }) }); }
-      catch (e) { alert("No se puede: " + e.message); }
-      loadPersonas();
+function tabPuertas(b, p, f) {
+  b.append(el("p", { class: "lede", textContent: "Las redes por las que sale al mundo. Una puerta publica sola cuando hay driver, credencial y la bio declara que es un personaje de ficción." }));
+  const box = el("div", { class: "card" });
+  for (const g of f.connections) {
+    const cfg = p.channels[g.channel] || { enabled: false, profile_disclosed: false };
+    const en = el("input", { type: "checkbox", checked: g.enabled }), dis = el("input", { type: "checkbox", checked: g.profile_disclosed });
+    const save = async () => {
+      const np = structuredClone(p); np.channels[g.channel] = { ...cfg, enabled: en.checked, profile_disclosed: dis.checked };
+      try { await api("/personas/" + p.id, { method: "PUT", body: JSON.stringify(np) }); } catch (e) { alert(e.message); }
+      route();
     };
-    const chans = el("div", { className: "row" });
-    for (const [ch, c] of Object.entries(p.channels)) {
-      const en = el("input", { type: "checkbox", checked: c.enabled, title: "habilitado" });
-      const dis = el("input", { type: "checkbox", checked: c.profile_disclosed, title: "perfil declarado como ficción/IA" });
-      const save = async () => {
-        const np = structuredClone(p); np.channels[ch].enabled = en.checked; np.channels[ch].profile_disclosed = dis.checked;
-        try { await api(`/personas/${p.id}`, { method: "PUT", body: JSON.stringify(np) }); } catch (e) { alert(e.message); }
-        loadPersonas();
+    en.onchange = save; dis.onchange = save;
+    const res = el("span", { class: "faint" });
+    const test = g.status !== "api" ? el("span", { class: "faint", textContent: "sin driver todavía" }) : el("button", { textContent: "Probar conexión", disabled: !g.configured || !g.credential_ref, onclick: async () => {
+      res.textContent = "Probando…";
+      try { const r = await api(`/personas/${p.id}/connections/${g.channel}/check`, { method: "POST" });
+            res.className = r.ok ? "ok" : "bad"; res.textContent = r.ok ? "Conectada como " + r.account : r.error; }
+      catch (e) { res.className = "bad"; res.textContent = e.message; } } });
+    const kind = { api: "publica por API", manual: "se publica a mano", planned: "planificada" }[g.status];
+    box.append(el("div", { class: "gate" },
+      el("div", {}, el("b", { textContent: g.label }), el("div", { class: "faint", textContent: kind })),
+      el("div", {},
+        el("div", { class: "row" }, el("label", { class: "row" }, en, "activa"), el("label", { class: "row" }, dis, "bio declarada"),
+          g.handle ? el("span", { class: "muted", textContent: "@" + g.handle.replace(/^@/, "") }) : null),
+        el("div", { class: "faint", textContent: g.credential_ref ? `Credencial «${g.credential_ref}»: ${g.credential_present ? "presente" : "falta (variable LUDUS_SECRET_" + g.credential_ref.toUpperCase() + ")"}` : "Sin credencial asignada" }),
+        res),
+      test));
+  }
+  b.append(box);
+}
+
+function tabDiario(b, p, f, drafts) {
+  if (!drafts.length) return b.append(el("p", { class: "empty", textContent: "Todavía no escribió nada. Encargale algo." }));
+  b.append(el("div", { class: "tl", "--c": color(p) }, drafts.map(d => el("div", { class: "it" },
+    el("div", { class: "row faint" }, el("span", { textContent: new Date(d.ts).toLocaleString() }), el("span", { textContent: d.canal }),
+      el("span", { textContent: STATUS[d.estado] || d.estado }), d.decidido_por ? el("span", { textContent: "por " + d.decidido_por }) : null),
+    el("p", { style: { margin: "4px 0", whiteSpace: "pre-wrap" }, textContent: d.texto.join("\n— ") }),
+    d.veredicto.violations.length ? el("div", { class: "faint bad", textContent: "Observaciones: " + d.veredicto.violations.join(", ") }) : null))));
+}
+
+function tabEncargo(b, p) {
+  const chans = Object.entries(p.channels).filter(([, c]) => c.enabled).map(([ch]) =>
+    el("label", { class: "door live row", style: { cursor: "pointer" } }, el("input", { type: "checkbox", checked: true, value: ch }), ch));
+  const idea = el("textarea", { placeholder: `¿Qué querés que ${p.name} cuente?` }), url = el("input", { type: "url", placeholder: "https://…" }), fact = el("input", { type: "text" });
+  const msg = el("span", { class: "faint" });
+  const go = el("button", { class: "primary", textContent: "Encargar", onclick: async () => {
+    if (!idea.value.trim()) { msg.textContent = "Escribí una idea."; return; }
+    const channels = chans.map(l => l.querySelector("input")).filter(i => i.checked).map(i => i.value);
+    msg.textContent = "Escribiendo…"; go.disabled = true;
+    try {
+      const out = await api("/events", { method: "POST", body: JSON.stringify({ persona_id: p.id, idea: idea.value.trim(), channels,
+        sources: url.value.trim() ? [{ url: url.value.trim(), title: "", facts: fact.value.trim() ? [fact.value.trim()] : [] }] : [] }) });
+      msg.textContent = out.length ? `${out.length} borrador(es). Mirá el diario.` : "No se generó nada (kill switch, pausa o presupuesto).";
+      if (out.length) setTimeout(() => { location.hash = `#/p/${p.id}/diario`; }, 700);
+    } catch (e) { msg.textContent = "Error: " + e.message; }
+    go.disabled = false;
+  } });
+  b.append(el("div", { class: "card", "--acc": color(p) },
+    el("label", { class: "f", textContent: "Idea o evento" }), idea,
+    el("label", { class: "f", textContent: "Fuente (opcional): los datos sin fuente se descartan" }), url,
+    el("label", { class: "f", textContent: "Dato concreto de esa fuente (opcional)" }), fact,
+    el("label", { class: "f", textContent: "Puertas" }), el("div", { class: "doors" }, chans),
+    el("div", { class: "row", style: { marginTop: "16px" } }, go, msg)));
+}
+
+function tabFicha(b, p) {
+  b.append(el("div", { class: "cols" },
+    el("div", { class: "card" }, el("h3", { textContent: "Fuentes" }), p.sources.length ? el("ul", {}, p.sources.map(s => el("li", { class: "muted", textContent: s }))) : el("p", { class: "muted", textContent: "Sin fuentes anotadas." })),
+    el("div", { class: "card" }, el("h3", { textContent: "Aspecto" }), el("p", { class: "muted", textContent: (p.appearance && p.appearance.description) || "Sin describir." })),
+    el("div", { class: "card" }, el("h3", { textContent: "System Profile (Deprocast)" }), el("p", { class: "muted", style: { whiteSpace: "pre-wrap" }, textContent: p.lore || "Vacío." }))),
+    el("h3", { textContent: "Ficha completa", style: { margin: "22px 0 8px" } }),
+    el("p", { class: "faint", textContent: "Este JSON es el que vive en tenants/. Copialo ahí para que los cambios sobrevivan a un reinicio." }),
+    el("pre", { class: "code", textContent: JSON.stringify(p, null, 2) }));
+}
+
+/* ---------- Borradores ---------- */
+async function viewBorradores(v) {
+  const sel = el("select", {}, [["pending_review", "Pendientes"], ["", "Todos"], ["shadowed", "En las sombras"], ["ready_manual", "Listos para publicar a mano"], ["published", "Publicados"], ["rejected", "Rechazados"], ["expired", "Caducados"]].map(([k, t]) => el("option", { value: k, textContent: t })));
+  sel.value = sessionStorage.getItem("ludus_filtro") ?? "pending_review";
+  const list = el("div");
+  v.append(el("h2", { textContent: "Borradores" }), el("p", { class: "lede", textContent: "Lo que escribieron los personajes. Los pendientes esperan tu firma; los de las sombras, tu opinión." }),
+    el("div", { class: "row", style: { marginBottom: "16px" } }, sel), list);
+  const load = async () => {
+    sessionStorage.setItem("ludus_filtro", sel.value);
+    list.replaceChildren();
+    let ds, ps; try { [ds, ps] = await Promise.all([api("/drafts?status=" + sel.value), api("/personas")]); } catch (e) { return list.append(fail(e)); }
+    const byId = Object.fromEntries(ps.map(p => [p.id, p]));
+    if (!ds.length) return list.append(el("p", { class: "empty", textContent: "Nada por aquí." }));
+    for (const d of ds) {
+      const p = byId[d.persona_id] || { id: d.persona_id, name: d.persona_id, channels: {}, appearance: {} };
+      const v = d.verdict, ta = el("textarea", { value: d.body.join("\n---\n"), readOnly: d.status !== "pending_review" });
+      const send = async (decision, withBody) => {
+        const body = { decision, actor: "panel" };
+        if (withBody) body.body = ta.value.split("\n---\n");
+        if (decision === "reject" && d.status === "pending_review") body.feedback = prompt("Motivo (opcional):") || "";
+        try { await api(`/reviews/${d.id}/decision`, { method: "POST", body: JSON.stringify(body) }); load(); loadStatus(); } catch (e) { alert(e.message); }
       };
-      en.onchange = save; dis.onchange = save;
-      chans.append(el("span", { className: "chip" }, el("b", { textContent: ch }), en, "activo", dis, "bio declarada"));
+      const acts = el("div", { class: "row" });
+      if (d.status === "pending_review") {
+        const edited = () => ta.value !== d.body.join("\n---\n");
+        acts.append(el("button", { class: "primary", textContent: "Firmar y publicar", onclick: () => send(edited() ? "edit" : "approve", edited()) }),
+          el("button", { textContent: "Rechazar", onclick: () => send("reject") }));
+      } else if (d.status === "shadowed") {
+        acts.append(el("span", { class: "faint", textContent: d.human_label ? "Tu opinión: " + (d.human_label === "approve" ? "lo habrías publicado" : "no") + " · cambiar:" : "¿Lo habrías publicado?" }),
+          el("button", { textContent: "Sí", onclick: () => send("approve") }), el("button", { textContent: "No", onclick: () => send("reject") }));
+      }
+      list.append(el("div", { class: "card draft", style: { marginBottom: "14px" }, "--c": color(p) },
+        el("div", { class: "row" }, portrait(p, "mini"),
+          el("div", {}, el("a", { href: "#/p/" + p.id, textContent: p.name, style: { fontFamily: "var(--serif)", fontSize: "17px" } }),
+            el("div", { class: "row faint" }, el("span", { textContent: d.channel }), modeBadge(d.mode), el("span", { textContent: STATUS[d.status] || d.status }))),
+          el("span", { class: v.passed ? "ok" : "bad", style: { marginLeft: "auto", fontSize: "13px" }, textContent: `${v.by === "auditor" ? "Auditor" : "Reglas"}: ${v.passed ? "conforme" : "objeta"} · ${v.score.toFixed(2)}` })),
+        v.violations.length ? el("div", { class: "faint bad", textContent: v.violations.join(", ") }) : null,
+        ta, acts));
     }
-    box.append(el("div", { className: "card" },
-      el("div", { className: "row" }, el("h3", { textContent: p.name, style: "margin:0" }), el("span", { className: "meta", textContent: p.id }), mode),
-      el("p", { className: "meta", textContent: `Acuerdo auditor/humano: ${ag.labeled ?? 0} etiquetados, ${Math.round((ag.agreement ?? 0) * 100)}% · tokens hoy: ${ag.tokens_today ?? 0}/${p.llm_daily_token_budget}` }),
-      el("p", { className: "meta", textContent: "Sin «bio declarada», el canal queda en SHADOW aunque el personaje esté en otro modo. Reddit y foros nunca pasan de SUPERVISED." }),
-      chans));
-  }
+  };
+  sel.onchange = load; load();
 }
 
-async function loadAudit() {
-  const box = $("#alist"); box.replaceChildren();
-  let a; try { a = await api("/audit?limit=100"); } catch (e) { return fail(box, e); }
-  box.append(el("p", { className: a.chain_ok ? "ok" : "bad", textContent: a.chain_ok ? "Cadena de auditoría íntegra." : "¡La cadena de auditoría no verifica!" }));
-  for (const e of a.entries) {
-    box.append(el("div", { className: "card", style: "padding:10px 14px" },
-      el("div", { className: "meta" }, el("b", { textContent: e.action }), el("span", { textContent: e.actor }), el("span", { textContent: e.ts }), el("span", { textContent: e.ref || "" })),
-      el("pre", { textContent: JSON.stringify(e.payload) })));
-  }
+/* ---------- Conexiones ---------- */
+async function viewConexiones(v) {
+  let cs; try { cs = await api("/connections"); } catch (e) { return v.append(fail(e)); }
+  const K = { api: ["Conectada por API", "ok"], manual: ["A mano por ahora", "warn"], planned: ["Planificada", "faint"] };
+  v.append(el("h2", { textContent: "Conexiones" }),
+    el("p", { class: "lede", textContent: "Las redes que Ludus sabe usar. Se suman de a una: driver por API oficial, prueba de credencial y reglas de divulgación de cada plataforma." }),
+    el("div", { class: "card", style: { overflowX: "auto" } }, el("table", {},
+      el("tr", {}, ["Red", "Estado", "Cómo se conecta", "Credencial", "Notas"].map(t => el("th", { textContent: t }))),
+      cs.map(c => el("tr", {},
+        el("td", {}, el("b", { textContent: c.label }), c.max_chars ? el("div", { class: "faint", textContent: c.max_chars + " caracteres" }) : null),
+        el("td", { class: K[c.status][1], textContent: K[c.status][0] + (c.floor ? " · tope " + c.floor : "") }),
+        el("td", {}, c.auth, c.docs ? el("div", {}, el("a", { href: c.docs, target: "_blank", rel: "noopener", class: "faint", textContent: "documentación" })) : null),
+        el("td", { class: "faint", textContent: c.credential_fields.join(", ") }),
+        el("td", { class: "muted" }, c.notes, c.next_step ? el("div", { class: "faint", textContent: "Siguiente paso: " + c.next_step }) : null))))),
+    el("p", { class: "faint", style: { marginTop: "14px" }, textContent: "Las credenciales se cargan como variables de entorno LUDUS_SECRET_<REF> con un JSON, por ejemplo LUDUS_SECRET_GALTURN_THREADS={\"access_token\":\"…\"}. Nunca van en la ficha del personaje." }));
 }
 
-$("#kill").onclick = async () => { const on = !$("#kill").classList.contains("on");
-  if (!confirm(on ? "¿Detener toda generación y publicación?" : "¿Reactivar?")) return;
+/* ---------- Auditoría ---------- */
+async function viewAuditoria(v) {
+  let a; try { a = await api("/audit?limit=150"); } catch (e) { return v.append(fail(e)); }
+  v.append(el("h2", { textContent: "Auditoría" }),
+    el("p", { class: a.chain_ok ? "ok" : "bad", textContent: a.chain_ok ? "La cadena de registros verifica: nada se modificó ni se borró." : "¡La cadena de auditoría no verifica!" }),
+    el("div", { class: "tl" }, a.entries.map(e => el("div", { class: "it", "--c": "var(--faint)" },
+      el("div", { class: "row faint" }, el("b", { textContent: e.action, style: { color: "var(--ink)" } }), el("span", { textContent: e.actor }), el("span", { textContent: new Date(e.ts).toLocaleString() }), e.ref ? el("span", { textContent: e.ref }) : null),
+      el("pre", { class: "faint", style: { margin: "2px 0 0", whiteSpace: "pre-wrap" }, textContent: JSON.stringify(e.payload) })))));
+}
+
+/* ---------- Sistema ---------- */
+async function viewSistema(v) {
+  let m; try { m = await api("/mcp/info"); } catch (e) { return v.append(fail(e)); }
+  const hdr = m.auth ? ' --header "Authorization: Bearer TU_TOKEN"' : "";
+  const json = { mcpServers: { ludus: { type: "http", url: m.url, ...(m.auth ? { headers: { Authorization: "Bearer TU_TOKEN" } } : {}) } } };
+  v.append(el("h2", { textContent: "Sistema" }),
+    el("p", { class: "lede", textContent: "Cómo hablan otros agentes con Ludus, y las palancas generales." }),
+    el("div", { class: "cols" },
+      el("div", { class: "card" }, el("h3", { textContent: "Servidor MCP" }),
+        el("p", { class: "muted", textContent: "Cualquier agente compatible con MCP (Claude, Cursor, Grok vía cliente MCP…) puede operar Ludus con las mismas reglas que este panel." }),
+        el("label", { class: "f", textContent: "URL" }), el("pre", { class: "code", textContent: m.url }),
+        el("label", { class: "f", textContent: "Claude Code" }), el("pre", { class: "code", textContent: `claude mcp add --transport http ludus ${m.url}${hdr}` }),
+        el("label", { class: "f", textContent: "Otros clientes (JSON)" }), el("pre", { class: "code", textContent: JSON.stringify(json, null, 2) }),
+        el("p", { class: "faint", textContent: m.auth ? "El token es LUDUS_MCP_TOKEN o, si no existe, LUDUS_ADMIN_TOKEN." : "Sin token configurado: el MCP está abierto." }),
+        el("p", { class: m.puede_aprobar ? "warn" : "faint", textContent: m.puede_aprobar ? "Los agentes pueden aprobar borradores pendientes (LUDUS_MCP_PUEDE_APROBAR=1)." : "Los agentes encargan, leen, etiquetan y rechazan; aprobar queda para vos (LUDUS_MCP_PUEDE_APROBAR)." })),
+      el("div", { class: "card" }, el("h3", { textContent: `Herramientas (${m.tools.length})` }),
+        el("ul", { style: { paddingLeft: "18px" } }, m.tools.map(t => el("li", { style: { marginBottom: "6px" } }, el("code", { textContent: t.name }), el("div", { class: "faint", textContent: t.description })))))),
+    el("div", { class: "card", style: { marginTop: "18px" } }, el("h3", { textContent: "Personajes" }),
+      el("p", { class: "muted", textContent: "Vuelve a leer las fichas de tenants/ (los modos no cambian al sincronizar)." }),
+      el("button", { textContent: "Sincronizar tenants/", onclick: async () => {
+        try { const r = await api("/personas/sync", { method: "POST" }); alert("Cargados: " + r.loaded.join(", ") + (Object.keys(r.errors).length ? "\nErrores: " + JSON.stringify(r.errors) : "")); } catch (e) { alert(e.message); } } })));
+}
+
+/* ---------- router ---------- */
+async function route() {
+  const parts = location.hash.replace(/^#\/?/, "").split("/").filter(Boolean);
+  const v = $("#view"); v.replaceChildren();
+  for (const a of document.querySelectorAll("#nav a")) a.classList.toggle("on", a.dataset.r === (parts[0] === "p" ? "" : parts[0] || ""));
+  loadStatus();
+  if (!state.personas.length) { try { state.personas = await api("/personas"); } catch {} }
+  if (parts[0] === "p" && parts[1]) return viewPersona(v, parts[1], parts[2]);
+  ({ borradores: viewBorradores, conexiones: viewConexiones, auditoria: viewAuditoria, sistema: viewSistema }[parts[0]] || viewAtrio)(v);
+  window.scrollTo(0, 0);
+}
+$("#kill").onclick = async () => {
+  const on = !$("#kill").classList.contains("on");
+  if (!confirm(on ? "¿Detener toda generación y publicación de todos los personajes?" : "¿Reactivar Ludus?")) return;
   try { await api("/killswitch", { method: "POST", body: JSON.stringify({ on, actor: "panel" }) }); } catch (e) { alert(e.message); }
-  loadStatus(); };
-$("#token").onclick = () => { const t = prompt("LUDUS_ADMIN_TOKEN", tok()); if (t !== null) { localStorage.setItem("ludus_token", t); loadStatus(); show("drafts"); } };
-$("#view").onchange = loadDrafts; $("#reload").onclick = loadDrafts;
-for (const b of document.querySelectorAll("#tabs button")) b.onclick = () => show(b.dataset.tab);
-loadStatus(); show("drafts");
+  loadStatus();
+};
+$("#token").onclick = () => { const t = prompt("LUDUS_ADMIN_TOKEN", tok()); if (t !== null) { localStorage.setItem("ludus_token", t); route(); } };
+window.addEventListener("hashchange", route);
+route();
 </script>
 </body>
 </html>

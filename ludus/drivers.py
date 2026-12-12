@@ -16,6 +16,9 @@ from .models import Channel, ReplyTarget
 class Driver(Protocol):
     async def publish(self, parts: list[str], creds: dict, reply_to: ReplyTarget | None) -> list[str]: ...
     async def retract(self, ids: list[str], creds: dict) -> None: ...
+    async def check(self, creds: dict) -> dict:
+        """Prueba la credencial sin publicar nada. Devuelve {"ok": True, "account": ...}."""
+        ...
 
 
 class BlueskyDriver:
@@ -47,6 +50,11 @@ class BlueskyDriver:
                 parent = ref
                 out.append(ref["uri"])
         return out
+
+    async def check(self, creds):
+        async with httpx.AsyncClient(timeout=30) as c:
+            _, _, did = await self._session(c, creds)
+        return {"ok": True, "account": creds["identifier"], "id": did}
 
     async def retract(self, ids, creds):
         async with httpx.AsyncClient(timeout=30) as c:
@@ -85,8 +93,61 @@ class XDriver:
             for tid in reversed(ids):
                 (await c.delete(f"{self.API}/{tid}", headers=headers)).raise_for_status()
 
+    async def check(self, creds):
+        async with httpx.AsyncClient(timeout=30) as c:
+            r = await c.get("https://api.x.com/2/users/me",
+                            headers={"Authorization": f"Bearer {creds['access_token']}"})
+            r.raise_for_status()
+        u = r.json()["data"]
+        return {"ok": True, "account": "@" + u["username"], "id": u["id"]}
+
+
+class ThreadsDriver:
+    """API de Threads (Meta). creds: {"access_token": token de larga duración con
+    threads_basic y threads_content_publish, "user_id": opcional, por defecto "me"}.
+
+    Publicar es en dos pasos: crear el contenedor y publicarlo. Un hilo se arma
+    respondiendo a la publicación anterior (reply_to_id).
+    """
+
+    API = "https://graph.threads.net/v1.0"
+
+    async def publish(self, parts, creds, reply_to):
+        out: list[str] = []
+        uid = creds.get("user_id", "me")
+        prev = reply_to.external_id if reply_to and reply_to.external_id else None
+        tok = {"access_token": creds["access_token"]}
+        async with httpx.AsyncClient(timeout=30) as c:
+            for text in parts:
+                params = {"media_type": "TEXT", "text": text, **tok}
+                if prev:
+                    params["reply_to_id"] = prev
+                r = await c.post(f"{self.API}/{uid}/threads", params=params)
+                r.raise_for_status()
+                r = await c.post(f"{self.API}/{uid}/threads_publish",
+                                 params={"creation_id": r.json()["id"], **tok})
+                r.raise_for_status()
+                prev = r.json()["id"]
+                out.append(prev)
+        return out
+
+    async def retract(self, ids, creds):
+        async with httpx.AsyncClient(timeout=30) as c:
+            for mid in reversed(ids):
+                r = await c.delete(f"{self.API}/{mid}", params={"access_token": creds["access_token"]})
+                r.raise_for_status()
+
+    async def check(self, creds):
+        async with httpx.AsyncClient(timeout=30) as c:
+            r = await c.get(f"{self.API}/{creds.get('user_id', 'me')}",
+                            params={"fields": "id,username", "access_token": creds["access_token"]})
+            r.raise_for_status()
+        u = r.json()
+        return {"ok": True, "account": "@" + u.get("username", "?"), "id": u.get("id")}
+
 
 REGISTRY: dict[Channel, Driver] = {
     Channel.bluesky: BlueskyDriver(),
     Channel.x: XDriver(),
+    Channel.threads: ThreadsDriver(),
 }
