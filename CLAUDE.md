@@ -37,6 +37,14 @@ No se usan navegadores antidetect, proxies para esquivar detección ni scraping 
   Fuera de 127.0.0.1 exige `LUDUS_COMPUTER_TOKEN` fijo (24+), que nunca se imprime. El despliegue vive en `deploy/estacion/`.
   La versión de Playwright del `Dockerfile` tiene que coincidir con la de la imagen base.
 
+## Memoria (`ludus/memoria.py`)
+
+- La memoria vive en la cuenta de Deprocast de cada personaje (`deprocast_ref`). Ludus guarda solo una copia del perfil.
+- La memoria orienta voz y temas en `adapters.write`. Nunca entra al brief ni es fuente de hechos.
+- Si Deprocast falla, se audita `memoria_error` y se sigue: nunca frena una publicación ni una decisión.
+- Los ids que se cargan son estables (`ludus-pub-<id>`, `ludus-leccion-<id>`) para que un reenvío corrija y no duplique.
+- El contrato de la API de apps está en deprocastweb (`src/apps.ts`, `src/mcp.ts`). Si cambia, se actualiza `FakeDeprocast` en `tests/test_memoria.py`.
+
 ## Personajes
 
 - La ficha permanente vive en `tenants/*.json`. Si cambias `tenants/galturn.example.json`, ejecuta `python scripts/regenerar_seed.py`.

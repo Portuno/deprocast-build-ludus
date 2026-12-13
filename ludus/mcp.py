@@ -16,14 +16,14 @@ import os
 from dataclasses import dataclass
 from typing import Any, Awaitable, Callable
 
-from . import computer, connections, governance, personas, pipeline, plan
+from . import computer, connections, governance, memoria, personas, pipeline, plan
 from .config import Settings
 from .db import PENDING, SHADOWED, Store
 from .llm import BudgetedLLM, FakeLLM
 from .models import Channel, Decision, DecisionKind, Event, ManualPublication, Mode, MODE_STRICTNESS, Persona
 
 PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
-SERVER_INFO = {"name": "ludus", "title": "Ludus · personajes de Deprocast", "version": "0.5.0"}
+SERVER_INFO = {"name": "ludus", "title": "Ludus · personajes de Deprocast", "version": "0.6.0"}
 INSTRUCTIONS = (
     "Ludus es el edificio de Deprocast donde viven personajes de ficción declarados. "
     "Empieza con ludus_listar_personajes y ludus_ver_personaje. Para que un personaje escriba, "
@@ -53,6 +53,9 @@ COVERAGE: dict[str, str] = {
     "POST /drafts/{did}/retract": "ludus_retirar",
     "POST /drafts/{did}/published": "ludus_marcar_publicado",
     "GET /computer": "ludus_conexiones",
+    "GET /personas/{pid}/memoria": "ludus_memoria",
+    "POST /personas/{pid}/memoria/probar": "ludus_memoria",
+    "POST /personas/{pid}/memoria/sincronizar": "ludus_sincronizar_memoria",
     "POST /killswitch": "ludus_kill_switch",
     "GET /audit": "ludus_auditoria",
 }
@@ -170,7 +173,22 @@ def build_tools(store: Store, llm: BudgetedLLM, s: Settings, notify=None) -> dic
     async def marcar_publicado(a):
         pub = ManualPublication(url=a.get("url", ""), via=a.get("via", "manual"), evidencia=a.get("evidencia") or {},
                                 pasos=int(a.get("pasos", 0)), actor=f"mcp:{a.get('agente', 'anonimo')}")
-        return pipeline.mark_published(a["borrador_id"], pub, store)
+        return await pipeline.mark_published(a["borrador_id"], pub, store)
+
+    async def memoria_(a):
+        p = persona_or_fail(a["persona_id"])
+        if a.get("probar"):
+            return await memoria.probe(store, p)
+        return await memoria.poll(store, p)
+
+    async def sincronizar_memoria(a):
+        p = persona_or_fail(a["persona_id"])
+        if store.killed():
+            raise ToolError("kill switch activo")
+        try:
+            return await memoria.sync(store, p)
+        except memoria.MemoryError as e:
+            raise ToolError(str(e))
 
     async def retirar(a):
         return await pipeline.retract(a["borrador_id"], store, actor="mcp")
@@ -236,6 +254,15 @@ def build_tools(store: Store, llm: BudgetedLLM, s: Settings, notify=None) -> dic
              _obj({"borrador_id": STR, "url": STR, "via": {"type": "string", "enum": ["manual", "computer"]},
                    "evidencia": {"type": "object"}, "pasos": {"type": "integer"}, "agente": STR}, ["borrador_id"]),
              marcar_publicado),
+        Tool("ludus_memoria", "Memoria del personaje",
+             "Su perfil vivo (lo que aprendió de su editor y de lo que publicó), que vive en su cuenta de Deprocast, "
+             "y el estado de esa conexión con los pasos para armarla. Con probar=true comprueba la cuenta sin gastar tokens.",
+             _obj(pid | {"probar": {"type": "boolean"}}, ["persona_id"]), memoria_, True),
+        Tool("ludus_sincronizar_memoria", "Sincronizar memoria",
+             "Le pide al Mastropiero de su cuenta de Deprocast que lea las lecciones nuevas, las anote en su memoria "
+             "y devuelva el perfil vivo. Gasta tokens de su tope diario en Deprocast. Si tarda, queda «pensando»: "
+             "consultalo con ludus_memoria.",
+             _obj(pid, ["persona_id"]), sincronizar_memoria),
         Tool("ludus_retirar", "Retirar publicación", "Borra de la red una publicación hecha por un driver.",
              _obj({"borrador_id": STR}, ["borrador_id"]), retirar),
         Tool("ludus_kill_switch", "Kill switch", "Detiene toda generación y publicación. Solo se desactiva desde el panel.",

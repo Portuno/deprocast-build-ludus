@@ -42,6 +42,7 @@ _SECRET_RE = re.compile(r"(access_token|app_password|password|token|key)=([^&\s'
 _PATH_SECRETS = [
     (re.compile(r"(/bot)\d+:[\w-]+"), r"\1***"),  # token de bot de Telegram en la ruta
     (re.compile(r"(/api/webhooks/\d+/)[\w-]+"), r"\1***"),  # token de webhook de Discord
+    (re.compile(r"\b(dpc_)[\w-]+"), r"\1***"),  # token de app conectada de Deprocast (memoria)
 ]
 
 

@@ -105,7 +105,7 @@ class Persona(BaseModel):
     taboo_topics: list[str] = Field(default_factory=list)
     banned_terms: list[str] = Field(default_factory=list)
     llm_daily_token_budget: int = 50_000
-    deprocast_ref: str = ""  # cuenta del personaje en Deprocast
+    deprocast_ref: str = ""  # su cuenta de Deprocast (memoria): LUDUS_SECRET_<REF> = {"base", "token"}; ver memoria.py
     email_ref: str = ""  # credencial del correo en el vault
     channels: dict[Channel, ChannelConfig] = Field(default_factory=dict)
 

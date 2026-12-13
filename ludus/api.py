@@ -4,12 +4,14 @@ from __future__ import annotations
 import hmac
 import os
 
+import httpx
+
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 from pydantic import BaseModel
 
 from . import dashboard as dashboard_page
-from . import cards, computer, connections, governance, mcp, personas, pipeline, plan, seed, telegram
+from . import cards, computer, connections, governance, mcp, memoria, personas, pipeline, plan, seed, telegram, vault
 from .portraits import PORTRAITS
 from .config import Settings, get_settings, on_vercel
 from .db import PENDING, Store
@@ -137,6 +139,28 @@ def create_app(store: Store | None = None, llm: LLM | None = None, s: Settings |
         store.audit("operador", "connection_checked", pid, {"canal": channel.value, "ok": r.get("ok", False)})
         return r
 
+    # ---------- memoria (vive en la cuenta de Deprocast de cada personaje) ----------
+    @app.get("/personas/{pid}/memoria", dependencies=[Depends(admin)])
+    async def persona_memory(pid: str):
+        p = store.get_persona(pid) or _404()
+        return await memoria.poll(store, p)  # si estaba «pensando», pregunta si ya contestó
+
+    @app.post("/personas/{pid}/memoria/probar", dependencies=[Depends(admin)])
+    async def probe_memory(pid: str):
+        return await memoria.probe(store, store.get_persona(pid) or _404())
+
+    @app.post("/personas/{pid}/memoria/sincronizar", dependencies=[Depends(admin)])
+    async def sync_memory(pid: str):
+        p = store.get_persona(pid) or _404()
+        if store.killed():
+            raise HTTPException(409, "kill switch activo")
+        try:
+            return await memoria.sync(store, p)
+        except memoria.MemoryError as e:
+            raise HTTPException(409, str(e))
+        except httpx.HTTPError as e:
+            raise HTTPException(502, vault.redact(f"Deprocast no respondió: {type(e).__name__}: {str(e)[:200]}"))
+
     @app.get("/connections", dependencies=[Depends(admin)])
     def list_connections():
         return connections.describe()
@@ -191,8 +215,8 @@ def create_app(store: Store | None = None, llm: LLM | None = None, s: Settings |
         return await pipeline.retract(did, store, actor="operador")
 
     @app.post("/drafts/{did}/published", dependencies=[Depends(admin)])
-    def mark_published(did: str, pub: ManualPublication):
-        return pipeline.mark_published(did, pub, store)
+    async def mark_published(did: str, pub: ManualPublication):
+        return await pipeline.mark_published(did, pub, store)
 
     @app.get("/computer", dependencies=[Depends(admin)])
     def computer_sites():

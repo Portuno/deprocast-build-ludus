@@ -6,7 +6,7 @@ persona que maneja Ludus, «ludus» es trabajo de código.
 """
 from __future__ import annotations
 
-from . import connections, governance
+from . import connections, governance, memoria
 from .config import Settings, on_vercel
 from .db import PENDING, Store
 from .models import Mode
@@ -22,10 +22,12 @@ FASES: list[dict] = [
     {"n": 3, "nombre": "Llaves", "estado": "en curso",
      "que": "Crear las cuentas de cada personaje, declarar la ficción en cada bio, sacar los tokens y "
             "cargarlos en Vercel. Probar cada puerta desde el panel. Es la fase de la persona, no del código."},
-    {"n": 4, "nombre": "Memoria", "estado": "siguiente",
-     "que": "Base de datos persistente (Postgres en Neon o Supabase): que modos, borradores y auditoría "
-            "sobrevivan a los reinicios de Vercel. Con ella, bóveda cifrada para cargar tokens desde el panel "
-            "y renovación automática de los que caducan (Instagram, Threads, LinkedIn, X)."},
+    {"n": 4, "nombre": "Memoria", "estado": "en curso",
+     "que": "Cada personaje con su cuenta en Deprocast y su tope diario de tokens: ahí entran sus publicaciones "
+            "y cada decisión de su editor, y su Mastropiero arma el perfil vivo que lee antes de escribir "
+            "(hecho; ver MEMORIA.md). Falta: base persistente para Ludus (Postgres en Neon o Supabase) para que "
+            "modos, borradores y auditoría sobrevivan a los reinicios de Vercel, bóveda cifrada y renovación "
+            "automática de tokens (Instagram, Threads, LinkedIn, X)."},
     {"n": 5, "nombre": "Oídos y rutina", "estado": "pendiente",
      "que": "Leer menciones y respuestas para contestar, calendario por personaje y un cron que encargue "
             "solo. Hasta acá cada publicación nace de un encargo."},
@@ -54,7 +56,7 @@ def pendientes(store: Store, s: Settings, llm_real: bool) -> list[dict]:
     if store.killed():
         out.append(_item("vos", 1, "El kill switch está activado", "Nada se genera ni se publica hasta apagarlo en Sistema."))
     if on_vercel() and str(s.db_path).startswith("/tmp"):
-        out.append(_item("ludus", 2, "Memoria persistente (fase 4)",
+        out.append(_item("ludus", 2, "Base persistente para Ludus (fase 4)",
                          "Hoy la base vive en /tmp: un reinicio borra modos, borradores y la confirmación de bios. "
                          "Lo permanente va en tenants/*.json."))
     if not s.public_url:
@@ -67,6 +69,13 @@ def pendientes(store: Store, s: Settings, llm_real: bool) -> list[dict]:
                          "Están en Borradores; caducan a las 24 h."))
 
     for p in store.list_personas():
+        if p.mode != Mode.PAUSED and memoria.creds_for(p) is None:
+            out.append(_item("vos", 3, f"{p.name}: armarle su cuenta de Deprocast (memoria)",
+                             " · ".join(memoria.steps(p)[:4]), personaje=p.id))
+        elif memoria.creds_for(p) and not memoria.load(store, p.id).get("texto"):
+            out.append(_item("vos", 5, f"{p.name}: sincronizar su perfil vivo",
+                             "Expediente → Memoria → «Sincronizar perfil» (gasta tokens de su tope en Deprocast).",
+                             personaje=p.id))
         for cell in connections.persona_status(p):
             st, ch = cell["state"], cell["channel"]
             con = connections.CONNECTORS[connections.Channel(ch)]

@@ -60,7 +60,8 @@ async def make_brief(persona: Persona, event: Event, llm: BudgetedLLM, model: st
 
 
 async def write(persona: Persona, channel: Channel, cfg: ChannelConfig, brief: Brief,
-                event: Event, recent: list[str], llm: BudgetedLLM, model: str) -> list[str]:
+                event: Event, recent: list[str], llm: BudgetedLLM, model: str,
+                memory: str = "") -> list[str]:
     spec = SPECS[channel]
     reply = ""
     if event.reply_to:
@@ -79,7 +80,13 @@ async def write(persona: Persona, channel: Channel, cfg: ChannelConfig, brief: B
             f"Temas vedados: {', '.join(persona.taboo_topics) or 'ninguno'}.\n"
             "Reglas: usá sólo los hechos del brief; no te presentes como una persona real; "
             "si alguien pregunta si sos una IA, lo reconocés.\n"
-            f"Formato: {spec.style} Máximo {spec.max_parts} partes de {spec.max_chars} caracteres.\n"
+            + (
+                "\nTu memoria (de tu cuenta en Deprocast): lo que aprendiste de tu editor y de lo que ya "
+                "publicaste. Usala para la voz, los temas y lo que conviene evitar; NO es fuente de hechos: "
+                "ningún dato, cifra o cita sale de acá, solo del brief.\n"
+                f"{memory}\n" if memory else ""
+            )
+            + f"Formato: {spec.style} Máximo {spec.max_parts} partes de {spec.max_chars} caracteres.\n"
             'Respondé sólo JSON: {"parts": [str, ...]}'
         ),
         user=f"Brief:\n{brief.model_dump_json(indent=1)}\n{reply}\n"

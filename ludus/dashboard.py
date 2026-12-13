@@ -222,11 +222,11 @@ async function viewPersona(v, pid, tab = "historia") {
         el("div", { class: "stat" }, el("b", { textContent: f.agreement.labeled ? Math.round(f.agreement.agreement * 100) + "%" : "—" }), el("span", { textContent: `acuerdo con el auditor (${f.agreement.labeled})` })),
         el("div", { class: "stat" }, el("b", { textContent: f.tokens_today }), el("span", { textContent: "tokens hoy / " + p.llm_daily_token_budget }))))));
 
-  const TABS = { historia: "Historia", voz: "Voz", puertas: "Puertas", diario: "Diario", encargo: "Encargar", ficha: "Ficha y fuentes" };
+  const TABS = { historia: "Historia", voz: "Voz", memoria: "Memoria", puertas: "Puertas", diario: "Diario", encargo: "Encargar", ficha: "Ficha y fuentes" };
   const body = el("div");
   v.append(el("div", { class: "tabs", "--c": c }, Object.entries(TABS).map(([k, t]) =>
     el("button", { class: k === tab ? "on" : "", textContent: t, onclick: () => { location.hash = `#/p/${pid}/${k}`; } }))), body);
-  ({ historia: tabHistoria, voz: tabVoz, puertas: tabPuertas, diario: tabDiario, encargo: tabEncargo, ficha: tabFicha })[tab](body, p, f, drafts);
+  ({ historia: tabHistoria, voz: tabVoz, memoria: tabMemoria, puertas: tabPuertas, diario: tabDiario, encargo: tabEncargo, ficha: tabFicha })[tab](body, p, f, drafts);
 }
 
 function tabHistoria(b, p) {
@@ -252,6 +252,40 @@ function tabVoz(b, p) {
     el("div", { class: "card" }, el("h3", { textContent: "Límites" }),
       el("p", { class: "muted", textContent: "Temas vedados: " + (p.taboo_topics.join(", ") || "ninguno") }),
       el("p", { class: "muted", textContent: "Se declara así: " + p.disclosure }))));
+}
+
+async function tabMemoria(b, p) {
+  b.append(el("p", { class: "lede", textContent: `Su memoria vive en su propia cuenta de Deprocast, con su tope diario de tokens. Ahí entra cada cosa que publica y cada decisión tuya sobre sus borradores; de eso sale su perfil vivo, que lee antes de escribir. Orienta su voz y sus temas: los hechos siguen saliendo solo de las fuentes del encargo.` }));
+  let m; try { m = await api(`/personas/${p.id}/memoria`); } catch (e) { return b.append(fail(e)); }
+  const res = el("span", { class: "faint" });
+  const probar = el("button", { textContent: "Probar cuenta", disabled: !m.conectada, onclick: async () => {
+    res.className = "faint"; res.textContent = "Probando…";
+    try { const r = await api(`/personas/${p.id}/memoria/probar`, { method: "POST" });
+          res.className = r.ok ? "ok" : "bad"; res.textContent = r.ok ? `Conectada: app «${r.app}» con ${r.permisos.join(", ")}` : r.error; }
+    catch (e) { res.className = "bad"; res.textContent = e.message; } } });
+  const sinc = el("button", { class: "primary", textContent: m.pensando ? "Pensando…" : "Sincronizar perfil", disabled: !m.conectada || m.pensando, onclick: async () => {
+    sinc.disabled = true; res.className = "faint"; res.textContent = "Su Mastropiero está leyendo las lecciones nuevas (puede tardar hasta un minuto y medio)…";
+    try { const r = await api(`/personas/${p.id}/memoria/sincronizar`, { method: "POST" });
+          res.textContent = r.pensando ? "Sigue pensando: volvé a esta pestaña en un rato." : "Perfil actualizado."; }
+    catch (e) { res.className = "bad"; res.textContent = e.message; }
+    setTimeout(route, 900); } });
+  b.append(el("div", { class: "card" },
+    el("div", { class: "row" },
+      el("b", { class: m.conectada ? "ok" : "bad", textContent: m.conectada ? "● Cuenta de Deprocast conectada" : "○ Sin cuenta de Deprocast" }),
+      m.ref ? el("span", { class: "faint", textContent: `deprocast_ref «${m.ref}» · ${m.env_var}` }) : null),
+    el("div", { class: "stats" },
+      el("div", { class: "stat" }, el("b", { textContent: m.lecciones_enviadas }), el("span", { textContent: "lecciones enviadas" })),
+      el("div", { class: "stat" }, el("b", { textContent: m.publicaciones_enviadas }), el("span", { textContent: "publicaciones enviadas" })),
+      el("div", { class: "stat" }, el("b", { textContent: m.actualizado ? new Date(m.actualizado).toLocaleString() : "—" }), el("span", { textContent: "perfil actualizado" }))),
+    m.ultimo_error ? el("p", { class: "bad", textContent: "Último error: " + m.ultimo_error }) : null,
+    el("div", { class: "row", style: { marginTop: "12px" } }, probar, sinc, res)));
+  b.append(el("div", { class: "card", style: { marginTop: "14px" } },
+    el("h3", { textContent: "Perfil vivo" }),
+    m.perfil ? el("p", { style: { whiteSpace: "pre-wrap" }, textContent: m.perfil })
+             : el("p", { class: "muted", textContent: m.conectada ? "Todavía no hay perfil: decidí sobre algunos borradores y tocá «Sincronizar perfil»." : "Aparece cuando conectes su cuenta." }),
+    el("p", { class: "faint", textContent: "Es una copia de trabajo: el original vive en su Deprocast, así que sobrevive a cualquier reinicio de Ludus." })));
+  if (!m.conectada) b.append(el("div", { class: "card", style: { marginTop: "14px" } },
+    el("h3", { textContent: "Cómo armarle su cuenta" }), el("ol", {}, m.pasos.map(x => el("li", { class: "muted", textContent: x })))));
 }
 
 function tabPuertas(b, p, f) {

@@ -58,7 +58,7 @@
   "taboo_topics": [],
   "banned_terms": [],
   "llm_daily_token_budget": 50000,
-  "deprocast_ref": "galturn",
+  "deprocast_ref": "galturn_deprocast",
   "email_ref": "galturn_email",
   "channels": {
     "bluesky": {

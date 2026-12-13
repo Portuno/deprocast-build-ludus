@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Awaitable, Callable
 
-from . import adapters, auditor, governance, rules, vault
+from . import adapters, auditor, governance, memoria, rules, vault
 from .config import Settings
 from .db import (APPROVED_MANUAL, FAILED, PENDING, PUBLISHED, REJECTED, RETRACTED, SHADOWED,
                  Store, iso, now)
@@ -39,6 +39,11 @@ async def run_event(event: Event, store: Store, llm: BudgetedLLM, s: Settings,
     brief_id = store.save_brief(persona.id, event.model_dump(mode="json"), brief.model_dump())
     store.audit("sistema", "brief_created", brief_id, {"persona": persona.id, "idea": event.idea})
 
+    # Lo que recuerda (perfil vivo y su corpus en Deprocast). Si no hay cuenta o no contesta, escribe sin memoria.
+    memory = await memoria.context(store, persona, event.idea)
+    if memory:
+        store.audit("sistema", "memoria_usada", brief_id, {"persona": persona.id, "caracteres": len(memory)})
+
     results = []
     for channel in targets:
         cfg = persona.channels.get(channel)
@@ -49,7 +54,8 @@ async def run_event(event: Event, store: Store, llm: BudgetedLLM, s: Settings,
             continue
         try:
             recent = store.recent_bodies(persona.id, channel.value)
-            parts = await adapters.write(persona, channel, cfg, brief, event, recent, llm, s.writer_model)
+            parts = await adapters.write(persona, channel, cfg, brief, event, recent, llm, s.writer_model,
+                                         memory=memory)
             verdict = rules.check(persona, channel, cfg, parts, store, event.reply_to)
             if verdict.passed:
                 verdict = await auditor.audit(persona, channel, cfg, brief, parts, llm, s.auditor_model)
@@ -125,7 +131,13 @@ async def publish_draft(did: str, store: Store, actor: str, public_url: str = ""
         raise LudusError(f"falló la publicación: {err}") from e
     store.update_draft(did, status=PUBLISHED, external_ids=ids, published_at=iso(now()), decided_by=actor)
     store.audit(actor, "published", did, {"canal": channel.value, "ids": ids})
-    return store.get_draft(did)
+    d = store.get_draft(did)
+    await memoria.record_publication(store, persona, d, _url_of(ids))
+    return d
+
+
+def _url_of(ids: list) -> str:
+    return next((str(i) for i in ids or [] if str(i).startswith("https://")), "")
 
 
 async def apply_decision(did: str, dec: Decision, store: Store, public_url: str = "") -> dict:
@@ -137,6 +149,8 @@ async def apply_decision(did: str, dec: Decision, store: Store, public_url: str 
         label = "reject" if dec.decision == DecisionKind.reject else "approve"
         store.update_draft(did, human_label=label, feedback=dec.feedback)
         store.audit(dec.actor, "shadow_labeled", did, {"label": label})
+        await memoria.record_lesson(store, store.get_persona(d["persona_id"]), d, dec.decision.value,
+                                    dec.feedback, dec.body if dec.decision == DecisionKind.edit else None)
         return store.get_draft(did)
     if d["status"] != PENDING:
         raise LudusError(f"el borrador está en {d['status']}, no admite decisión")
@@ -145,6 +159,7 @@ async def apply_decision(did: str, dec: Decision, store: Store, public_url: str 
         store.update_draft(did, status=REJECTED, decided_by=dec.actor, feedback=dec.feedback,
                            human_label="reject")
         store.audit(dec.actor, "rejected", did, {"feedback": dec.feedback})
+        await memoria.record_lesson(store, store.get_persona(d["persona_id"]), d, "reject", dec.feedback)
         return store.get_draft(did)
 
     if dec.decision == DecisionKind.edit:
@@ -154,6 +169,9 @@ async def apply_decision(did: str, dec: Decision, store: Store, public_url: str 
         store.audit(dec.actor, "edited", did, {"body": dec.body})
     store.update_draft(did, human_label="approve")
     store.audit(dec.actor, "approved", did, {})
+    # La lección va antes de publicar, con el texto que escribió él (d) y cómo lo dejó su editor.
+    await memoria.record_lesson(store, store.get_persona(d["persona_id"]), d, dec.decision.value,
+                                dec.feedback, dec.body if dec.decision == DecisionKind.edit else None)
     return await publish_draft(did, store, actor=dec.actor, public_url=public_url)
 
 
@@ -169,7 +187,7 @@ async def retract(did: str, store: Store, actor: str) -> dict:
     return store.get_draft(did)
 
 
-def mark_published(did: str, pub: ManualPublication, store: Store) -> dict:
+async def mark_published(did: str, pub: ManualPublication, store: Store) -> dict:
     """Cierra un borrador `ready_manual`: ya salió, publicado a mano o por el Computer."""
     d = store.get_draft(did)
     if not d:
@@ -182,4 +200,6 @@ def mark_published(did: str, pub: ManualPublication, store: Store) -> dict:
     store.update_draft(did, status=PUBLISHED, external_ids=ids, published_at=iso(now()), decided_by=pub.actor)
     store.audit(pub.actor, "published", did, {"canal": d["channel"], "via": pub.via, "url": pub.url,
                                               "evidencia": pub.evidencia, "pasos": pub.pasos})
-    return store.get_draft(did)
+    d = store.get_draft(did)
+    await memoria.record_publication(store, store.get_persona(d["persona_id"]), d, pub.url)
+    return d
