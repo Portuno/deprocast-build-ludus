@@ -16,14 +16,14 @@ import os
 from dataclasses import dataclass
 from typing import Any, Awaitable, Callable
 
-from . import connections, governance, personas, pipeline
+from . import connections, governance, personas, pipeline, plan
 from .config import Settings
 from .db import PENDING, SHADOWED, Store
-from .llm import BudgetedLLM
+from .llm import BudgetedLLM, FakeLLM
 from .models import Channel, Decision, DecisionKind, Event, Mode, MODE_STRICTNESS, Persona
 
 PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
-SERVER_INFO = {"name": "ludus", "title": "Ludus · personajes de Deprocast", "version": "0.3.0"}
+SERVER_INFO = {"name": "ludus", "title": "Ludus · personajes de Deprocast", "version": "0.4.0"}
 INSTRUCTIONS = (
     "Ludus es el edificio de Deprocast donde viven personajes de ficción declarados. "
     "Empieza con ludus_listar_personajes y ludus_ver_personaje. Para que un personaje escriba, "
@@ -44,6 +44,8 @@ COVERAGE: dict[str, str] = {
     "GET /personas/{pid}/connections": "ludus_conexiones",
     "POST /personas/{pid}/connections/{channel}/check": "ludus_probar_conexion",
     "GET /connections": "ludus_conexiones",
+    "GET /connections/matrix": "ludus_conexiones",
+    "GET /plan": "ludus_plan",
     "POST /events": "ludus_encargar",
     "GET /drafts": "ludus_listar_borradores",
     "GET /reviews/pending": "ludus_listar_borradores",
@@ -128,7 +130,13 @@ def build_tools(store: Store, llm: BudgetedLLM, s: Settings, notify=None) -> dic
     async def conexiones(a):
         if a.get("persona_id"):
             return connections.persona_status(persona_or_fail(a["persona_id"]))
+        if a.get("vista") == "matriz":
+            return connections.matrix(store.list_personas())
         return connections.describe()
+
+    async def plan_(_):
+        real = not isinstance(getattr(llm, "inner", llm), FakeLLM)
+        return {"fases": plan.fases(), "pendientes": plan.pendientes(store, s, llm_real=real)}
 
     async def probar(a):
         return await connections.check(persona_or_fail(a["persona_id"]), Channel(a["canal"]))
@@ -186,8 +194,12 @@ def build_tools(store: Store, llm: BudgetedLLM, s: Settings, notify=None) -> dic
              cambiar_modo),
         Tool("ludus_diario", "Diario del personaje", "Lo que escribió, lo que se decidió y lo que publicó, por orden.",
              _obj(pid | {"limite": {"type": "integer"}}, ["persona_id"]), diario, True),
-        Tool("ludus_conexiones", "Conexiones", "Sin persona_id: las redes que soporta Ludus. Con persona_id: el estado de sus puertas.",
-             _obj(pid), conexiones, True),
+        Tool("ludus_conexiones", "Conexiones",
+             "Sin persona_id: las redes que soporta Ludus, con pasos para conectarlas. Con persona_id: el estado de "
+             "sus puertas y la variable de entorno de cada credencial. Con vista=matriz: personajes × redes.",
+             _obj(pid | {"vista": {"type": "string", "enum": ["redes", "matriz"]}}), conexiones, True),
+        Tool("ludus_plan", "Plan de Ludus", "Las seis fases y la lista viva de lo que falta, y a quién le toca.",
+             _obj({}), plan_, True),
         Tool("ludus_probar_conexion", "Probar conexión", "Comprueba la credencial de un canal sin publicar nada.",
              _obj(pid | {"canal": CHANNELS}, ["persona_id", "canal"]), probar, True),
         Tool("ludus_encargar", "Encargar a un personaje",

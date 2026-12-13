@@ -9,7 +9,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, Response
 from pydantic import BaseModel
 
 from . import dashboard as dashboard_page
-from . import cards, connections, governance, mcp, personas, pipeline, seed, telegram
+from . import cards, connections, governance, mcp, personas, pipeline, plan, seed, telegram
 from .portraits import PORTRAITS
 from .config import Settings, get_settings, on_vercel
 from .db import PENDING, Store
@@ -140,6 +140,15 @@ def create_app(store: Store | None = None, llm: LLM | None = None, s: Settings |
     @app.get("/connections", dependencies=[Depends(admin)])
     def list_connections():
         return connections.describe()
+
+    @app.get("/connections/matrix", dependencies=[Depends(admin)])
+    def connections_matrix():
+        return connections.matrix(store.list_personas())
+
+    @app.get("/plan", dependencies=[Depends(admin)])
+    def get_plan():
+        return {"fases": plan.fases(),
+                "pendientes": plan.pendientes(store, s, llm_real=not isinstance(llm, FakeLLM))}
 
     @app.post("/personas/{pid}/mode", dependencies=[Depends(admin)])
     def change_mode(pid: str, body: ModeChange):

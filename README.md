@@ -25,7 +25,7 @@ Cada personaje es **ficción declarada**, como un influencer virtual. La bio de 
 | 3. Taller | `adapters.py` | Crea el brief canónico, con hechos trazables a una fuente, y lo adapta a cada canal. |
 | 4. Tribunal | `rules.py`, `auditor.py` | Aplica primero las reglas deterministas y después el LLM auditor, con una rúbrica y un veredicto en JSON. |
 | 5. Puerta | `governance.py` | Decide el modo efectivo y la acción: shadow, revisión o publicación. |
-| 6. Salida | `drivers.py` | Publica y retira por API oficial: Bluesky, X y Threads por ahora. El resto queda listo para publicación manual. |
+| 6. Salida | `drivers.py` | Publica y retira por API oficial en once redes (ver Conexiones). Vídeo queda para publicación manual. |
 
 Alrededor están:
 
@@ -103,13 +103,16 @@ Limitaciones de esta versión en Vercel:
   - **Diario:** lo que escribió y qué pasó con cada borrador.
   - **Encargar:** pedirle algo nuevo.
   - **Ficha y fuentes:** el JSON completo y de dónde sale cada dato.
-- **Borradores, Conexiones, Auditoría y Sistema**, este último con los datos para conectar el MCP.
+- **Borradores** y **Auditoría**.
+- **Conexiones:** la matriz personajes × redes, con guía paso a paso.
+- **Plan:** las seis fases y lo que falta.
+- **Sistema:** los datos para conectar el MCP.
 
 Cada personaje se describe en su ficha (`tenants/*.json`) con estos campos: `epithet`, `summary`, `origin`, `backstory` (capítulos), `traits`, `goals`, `quotes`, `relationships`, `appearance` (retrato, color, glifo y descripción) y `sources`.
 
 ## MCP: Ludus para otros agentes
 
-Ludus es un servidor MCP (transporte Streamable HTTP) en `POST /mcp`. Tiene 15 herramientas: `ludus_estado`, `ludus_listar_personajes`, `ludus_ver_personaje`, `ludus_guardar_personaje`, `ludus_sincronizar_personajes`, `ludus_cambiar_modo`, `ludus_diario`, `ludus_conexiones`, `ludus_probar_conexion`, `ludus_encargar`, `ludus_listar_borradores`, `ludus_decidir`, `ludus_retirar`, `ludus_kill_switch` y `ludus_auditoria`.
+Ludus es un servidor MCP (transporte Streamable HTTP) en `POST /mcp`. Tiene 16 herramientas: `ludus_estado`, `ludus_plan`, `ludus_listar_personajes`, `ludus_ver_personaje`, `ludus_guardar_personaje`, `ludus_sincronizar_personajes`, `ludus_cambiar_modo`, `ludus_diario`, `ludus_conexiones`, `ludus_probar_conexion`, `ludus_encargar`, `ludus_listar_borradores`, `ludus_decidir`, `ludus_retirar`, `ludus_kill_switch` y `ludus_auditoria`.
 
 ```bash
 claude mcp add --transport http ludus https://TU-DOMINIO/mcp --header "Authorization: Bearer TU_TOKEN"
@@ -119,18 +122,37 @@ claude mcp add --transport http ludus https://TU-DOMINIO/mcp --header "Authoriza
 - **Límites:** un agente encarga, lee, etiqueta y rechaza. Aprobar borradores pendientes requiere `LUDUS_MCP_PUEDE_APROBAR=1`. Por MCP los modos solo se endurecen, y el kill switch se activa pero no se desactiva.
 - **Al día:** cada endpoint de la API tiene su herramienta (`COVERAGE` en `mcp.py`), y un test falla si falta alguna. Ver `CLAUDE.md`.
 
-## Conexiones
+## Conexiones: todo desde un lugar
+
+La vista **Conexiones** del panel es el centro de mando: una matriz de personajes × redes. Cada cruce dice en qué estado está (no está, apagada, sin driver, falta la llave, falta la bio, lista). Al tocarlo muestra:
+
+- la variable de entorno exacta que hay que cargar;
+- la forma del JSON;
+- los pasos para crear la cuenta y sacar el token;
+- un botón para probar la llave sin publicar nada.
+
+Lo mismo está por MCP con `ludus_conexiones` (`vista: "matriz"`).
 
 | Red | Estado | Credencial (`LUDUS_SECRET_<REF>` con un JSON) |
 |---|---|---|
 | Bluesky | publica por API | `{"identifier": "...", "app_password": "..."}` |
 | X | publica por API | `{"access_token": "..."}` (OAuth 2.0 de usuario, `tweet.write`) |
-| Threads | publica por API | `{"access_token": "...", "user_id": "opcional"}` (`threads_basic`, `threads_content_publish`) |
-| Instagram | publica por API (imagen) | `{"access_token": "...", "ig_user_id": "opcional"}` (`instagram_business_basic`, `instagram_business_content_publish`) |
-| Reddit, LinkedIn, Facebook, foros | a mano por ahora | se suman de a una |
+| Threads | publica por API | `{"access_token": "...", "user_id": "opcional"}` |
+| Instagram | publica por API (imagen) | `{"access_token": "...", "ig_user_id": "opcional"}` |
+| Facebook (página) | publica por API, con imagen opcional | `{"page_id": "...", "page_access_token": "..."}` |
+| LinkedIn (página) | publica por API | `{"access_token": "...", "author_urn": "urn:li:organization:..."}` |
+| Reddit | publica por API, tope SUPERVISED | `{"client_id", "client_secret", "username", "password"}` y el subreddit en `communities` |
+| Mastodon | publica por API | `{"instance": "https://...", "access_token": "..."}` |
+| Telegram (canal) | publica por API, con imagen opcional | `{"bot_token": "...", "chat_id": "@canal"}` |
+| Discord | publica por API (webhook) | `{"webhook_url": "https://discord.com/api/webhooks/..."}` |
+| Foros Discourse | publica por API, tope SUPERVISED | `{"base_url", "api_key", "api_username"}`, y la categoría en `communities` |
 | TikTok, YouTube, Reels | planificadas | necesitan antes el render de vídeo |
 
-En la pestaña **Puertas** de cada personaje, «Probar conexión» comprueba la credencial sin publicar nada. Los errores nunca muestran el token.
+Foros sin API (como Forocoches) quedan fuera: prohíben bots y no se usan navegadores automatizados ni antidetect. Los errores nunca muestran el token, tampoco los que van en la URL (Telegram, Discord).
+
+## Plan
+
+La vista **Plan** (y `GET /plan`, y la herramienta MCP `ludus_plan`) muestra las seis fases y una lista viva de pendientes, separada en «te toca a vos» y «le toca a Ludus», calculada con el estado real. El diagrama está en [PLAN.md](PLAN.md).
 
 ## Instagram
 
@@ -153,7 +175,7 @@ El pie de foto lo escribe el personaje, con hasta 2200 caracteres y sin enlaces.
 - `POST /personas/sync`: sincroniza la carpeta de personajes. `PUT /personas/{id}` hace lo mismo por API, pensado para que Deprocast lo llame.
 - `GET /personas/{id}`: devuelve la ficha completa con sus conexiones y métricas. `GET /personas/{id}/diario` devuelve su línea de tiempo.
 - `POST /personas/{id}/mode`: cambia el modo, con el control de promoción.
-- `GET /connections` y `GET /personas/{id}/connections`: muestran el registro de redes y el estado de cada puerta. `POST /personas/{id}/connections/{canal}/check` prueba una credencial.
+- `GET /connections` y `GET /personas/{id}/connections`: muestran el registro de redes y el estado de cada puerta. `GET /connections/matrix` da la matriz completa. `GET /plan` da las fases y los pendientes. `POST /personas/{id}/connections/{canal}/check` prueba una credencial.
 - `POST /mcp`: servidor MCP. `GET /retratos/{clave}.svg`: retratos de los personajes.
 - `GET /personas/{id}/agreement`: devuelve el acuerdo entre auditor y humano y los tokens gastados hoy.
 - `POST /drafts/{id}/retract`: retira una publicación.
@@ -162,9 +184,9 @@ El pie de foto lo escribe el personaje, con hasta 2200 caracteres y sin enlaces.
 
 ## Qué falta (siguientes plantas)
 
-1. **Drivers.** Ya hay de Bluesky, X y Threads. Faltan Reddit (app registrada, cuenta marcada como bot), LinkedIn, Facebook/Instagram (Graph API) y YouTube (Data API). TikTok tiene una API de publicación con aprobación previa. Hasta que existan, los borradores de esos canales quedan en `ready_manual`.
+1. **Memoria.** Postgres persistente y bóveda cifrada para cargar y renovar tokens desde el panel (fase 4 de [PLAN.md](PLAN.md)).
 2. **Vídeo.** Hoy los adaptadores de YouTube, TikTok e Instagram generan guiones por escena. Falta el render: TTS, subtítulos y FFmpeg en 9:16, más la etiqueta de contenido generado por IA de cada plataforma.
 3. **Sensores.** Lectura de RSS y feeds para que los eventos lleguen solos y no solo por `POST /events`.
 4. **Calendario.** Publicación programada dentro de las horas activas de cada personaje.
 5. **Bóveda real.** Un backend para Bitwarden o 1Password.
-6. **Foros como Forocoches.** La mayoría prohíbe bots y multicuentas. Para cada foro hay que conseguir permiso de la administración antes de sumar un driver. Mientras tanto, sus borradores se publican a mano.
+6. **Foros sin API, como Forocoches.** La mayoría prohíbe bots y multicuentas. Solo entran foros Discourse con permiso escrito de su administración; el resto se publica a mano.

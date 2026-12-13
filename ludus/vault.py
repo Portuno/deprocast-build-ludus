@@ -39,6 +39,15 @@ def resolve(ref: str) -> dict:
 _SECRET_RE = re.compile(r"(access_token|app_password|password|token|key)=([^&\s'\"]+)", re.I)
 
 
+_PATH_SECRETS = [
+    (re.compile(r"(/bot)\d+:[\w-]+"), r"\1***"),  # token de bot de Telegram en la ruta
+    (re.compile(r"(/api/webhooks/\d+/)[\w-]+"), r"\1***"),  # token de webhook de Discord
+]
+
+
 def redact(text: str) -> str:
     """Quita valores de credenciales de un texto (p. ej. una URL dentro de un error de httpx)."""
-    return _SECRET_RE.sub(r"\1=***", text)
+    text = _SECRET_RE.sub(r"\1=***", text)
+    for rx, rep in _PATH_SECRETS:
+        text = rx.sub(rep, text)
+    return text

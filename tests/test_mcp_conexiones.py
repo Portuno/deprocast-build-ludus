@@ -165,6 +165,7 @@ def test_conexiones_registro(ctx):
     assert cs["threads"]["status"] == "api" and cs["threads"]["has_driver"]
     assert cs["reddit"]["floor"] == "SUPERVISED"
     assert set(cs) == {ch.value for ch in Channel}
+    assert all(x["steps"] for x in cs.values())
 
 
 def test_seed_coincide_con_tenants():
@@ -233,7 +234,7 @@ def test_instagram_publica_tarjeta_con_url_publica(tmp_path, monkeypatch):
     sent = {}
 
     class Spy:
-        async def publish(self, parts, creds, reply_to, media=None):
+        async def publish(self, parts, creds, reply_to, media=None, cfg=None):
             sent["media"] = media
             return ["M1"]
 

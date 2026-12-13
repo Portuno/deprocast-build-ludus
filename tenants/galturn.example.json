@@ -105,10 +105,38 @@
     },
     "linkedin": {
       "enabled": true,
-      "daily_limit": 1
+      "daily_limit": 1,
+      "credential_ref": "galturn_linkedin"
     },
     "youtube": {
       "enabled": false
+    },
+    "facebook": {
+      "enabled": false,
+      "daily_limit": 2,
+      "profile_disclosed": false,
+      "credential_ref": "galturn_facebook",
+      "tone": "Página del personaje: textos medios, un poco más explicativos."
+    },
+    "mastodon": {
+      "enabled": false,
+      "daily_limit": 3,
+      "profile_disclosed": false,
+      "credential_ref": "galturn_mastodon",
+      "tone": "Hilos breves para el fediverso."
+    },
+    "telegram": {
+      "enabled": false,
+      "daily_limit": 3,
+      "profile_disclosed": false,
+      "credential_ref": "galturn_telegram",
+      "tone": "Canal propio: una sentencia y su glosa."
+    },
+    "discord": {
+      "enabled": false,
+      "daily_limit": 3,
+      "profile_disclosed": false,
+      "credential_ref": "galturn_discord"
     }
   }
 }

@@ -17,8 +17,10 @@ Para sumar una red:
 
 1. Escribe el driver en `ludus/drivers.py` con `publish`, `retract` y `check`, siempre por API oficial.
 2. Regístralo en `REGISTRY` y pasa su estado a `"api"` en `ludus/connections.py`.
+   Completa también `account`, `steps` y `secret_example`: alimentan la matriz y la guía del panel (y `ludus_plan`).
+   `test_todas_las_redes_con_driver_tienen_pasos` lo comprueba. Si la red es nueva, súmala al enum `Channel` y a `SPECS` en `adapters.py`.
 3. Agrega tests con `httpx.MockTransport`, sin red real.
-4. Ningún error puede devolver ni auditar un secreto: usa `vault.redact()`.
+4. Ningún error puede devolver ni auditar un secreto: usa `vault.redact()`. Si el token va en la ruta de la URL (como en Telegram o Discord), agrega su patrón en `vault._PATH_SECRETS`.
 
 No se usan navegadores antidetect, proxies para esquivar detección ni scraping de sesiones.
 

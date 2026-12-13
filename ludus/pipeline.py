@@ -63,6 +63,8 @@ async def run_event(event: Event, store: Store, llm: BudgetedLLM, s: Settings,
         media = None
         if channel == Channel.instagram:
             media = {"image_url": event.media_url} if event.media_url else {"card": True}
+        elif event.media_url and channel in (Channel.facebook, Channel.telegram, Channel.discord):
+            media = {"image_url": event.media_url}
         did = store.save_draft(
             brief_id=brief_id, persona_id=persona.id, channel=channel.value, mode=mode.value,
             status=status, body=parts, verdict=verdict.model_dump(),
@@ -115,7 +117,7 @@ async def publish_draft(did: str, store: Store, actor: str, public_url: str = ""
         return store.get_draft(did)
     try:
         ids = await driver.publish(d["body"], vault.resolve(cfg.credential_ref), reply_to,
-                                   media=media_for(d, public_url))
+                                   media=media_for(d, public_url), cfg=cfg)
     except Exception as e:
         store.update_draft(did, status=FAILED, decided_by=actor)
         err = vault.redact(repr(e))

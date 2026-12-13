@@ -92,6 +92,9 @@ HTML = r"""<!DOCTYPE html>
   .draft textarea { background:var(--bg2); margin:10px 0 }
   pre.code { background:var(--bg2); border:1px solid var(--line); border-radius:10px; padding:12px; overflow:auto; font-size:13px; white-space:pre-wrap; word-break:break-all }
   table { width:100%; border-collapse:collapse; font-size:14px } td, th { text-align:left; padding:10px 8px; border-bottom:1px solid var(--line); vertical-align:top } th { color:var(--muted); font-weight:500 }
+  table.matrix th, table.matrix td { text-align:center; padding:8px 6px; font-size:13px } table.matrix th:first-child { text-align:left; min-width:150px }
+  td.cell { cursor:pointer; border-radius:8px } td.cell:hover { background:var(--bg2) } td.cell .dot { font-size:18px; line-height:1 }
+  details summary { cursor:pointer } details[open] summary { margin-bottom:8px }
   @media (max-width:640px) { header { position:static; padding:12px 16px; gap:10px } main { padding:18px 14px 60px } .hero { padding:18px } .hero h2 { font-size:30px } .portrait.big { width:140px; height:190px } .gate { grid-template-columns:1fr } }
 </style>
 </head>
@@ -102,6 +105,7 @@ HTML = r"""<!DOCTYPE html>
     <a href="#/" data-r="">Atrio</a>
     <a href="#/borradores" data-r="borradores">Borradores <span id="npend" class="faint"></span></a>
     <a href="#/conexiones" data-r="conexiones">Conexiones</a>
+    <a href="#/plan" data-r="plan">Plan</a>
     <a href="#/auditoria" data-r="auditoria">Auditoría</a>
     <a href="#/sistema" data-r="sistema">Sistema</a>
   </nav>
@@ -273,7 +277,7 @@ function tabPuertas(b, p, f) {
       el("div", {},
         el("div", { class: "row" }, el("label", { class: "row" }, en, "activa"), el("label", { class: "row" }, dis, "bio declarada"),
           g.handle ? el("span", { class: "muted", textContent: "@" + g.handle.replace(/^@/, "") }) : null),
-        el("div", { class: "faint", textContent: g.credential_ref ? `Credencial «${g.credential_ref}»: ${g.credential_present ? "presente" : "falta (variable LUDUS_SECRET_" + g.credential_ref.toUpperCase() + ")"}` : "Sin credencial asignada" }),
+        el("div", { class: "faint", textContent: g.credential_ref ? `Credencial «${g.credential_ref}»: ${g.credential_present ? "presente" : "falta (variable " + g.env_var + ")"}` : "Sin credencial asignada" }),
         res),
       test));
   }
@@ -372,21 +376,77 @@ async function viewBorradores(v) {
   sel.onchange = load; load();
 }
 
-/* ---------- Conexiones ---------- */
+/* ---------- Conexiones (centro de mando) ---------- */
+const CELL = { lista: ["●", "ok", "Lista"], falta_bio: ["◐", "warn", "Falta bio"], falta_credencial: ["○", "bad", "Falta llave"],
+  sin_driver: ["·", "faint", "Sin driver"], apagada: ["–", "faint", "Apagada"], sin_puerta: ["□", "faint", "No está"] };
 async function viewConexiones(v) {
-  let cs; try { cs = await api("/connections"); } catch (e) { return v.append(fail(e)); }
-  const K = { api: ["Conectada por API", "ok"], manual: ["A mano por ahora", "warn"], planned: ["Planificada", "faint"] };
+  let m, cs; try { [m, cs] = await Promise.all([api("/connections/matrix"), api("/connections")]); } catch (e) { return v.append(fail(e)); }
+  const byCh = Object.fromEntries(cs.map(c => [c.channel, c]));
+  const detail = el("div", { class: "card", style: { marginTop: "18px", display: "none" } });
+  const showCell = (p, g) => {
+    const con = byCh[g.channel], res = el("div", { class: "faint" });
+    const canTest = con.status === "api" && (g.state === "lista" || g.state === "falta_bio");
+    detail.style.display = "";
+    detail.replaceChildren(...[
+      el("div", { class: "row" }, el("h3", { textContent: `${p.nombre} · ${con.label}` }), el("span", { class: CELL[g.state][1], textContent: g.state_label })),
+      el("label", { class: "f", textContent: "Variable de entorno en Vercel (marcala como Sensitive)" }),
+      el("pre", { class: "code", textContent: g.env_var }),
+      el("label", { class: "f", textContent: "Valor: un JSON con esta forma" }),
+      el("pre", { class: "code", textContent: JSON.stringify(con.secret_example) }),
+      el("label", { class: "f", textContent: "Pasos" }),
+      el("ol", { style: { margin: "0", paddingLeft: "20px" } }, con.steps.map(t => el("li", { textContent: t, style: { marginBottom: "4px" } }))),
+      g.state === "sin_puerta" || g.state === "apagada" ? el("p", { class: "warn", textContent: `Para usarla, activala en la ficha del personaje (tenants/*.json → channels.${g.channel}.enabled) o en su pestaña Puertas.` }) : null,
+      g.state === "falta_bio" ? el("p", { class: "warn", textContent: "La llave está. Cuando la bio declare la ficción, marcá «bio declarada» en Puertas (y en tenants/*.json para que sobreviva a los reinicios)." }) : null,
+      el("div", { class: "row", style: { marginTop: "12px" } },
+        canTest ? el("button", { class: "primary", textContent: "Probar conexión", onclick: async () => {
+          res.textContent = "Probando…";
+          try { const r = await api(`/personas/${p.id}/connections/${g.channel}/check`, { method: "POST" });
+                res.className = r.ok ? "ok" : "bad"; res.textContent = r.ok ? `Conectada como ${r.account}` + (r.cuota ? ` · ${r.cuota}` : "") : r.error; }
+          catch (e) { res.className = "bad"; res.textContent = e.message; } } }) : null,
+        el("a", { href: "#/p/" + p.id + "/puertas", textContent: "Ir a sus puertas" }),
+        con.docs ? el("a", { href: con.docs, target: "_blank", rel: "noopener", class: "faint", textContent: "documentación oficial" }) : null),
+      res].filter(Boolean));
+    detail.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  };
   v.append(el("h2", { textContent: "Conexiones" }),
-    el("p", { class: "lede", textContent: "Las redes que Ludus sabe usar. Se suman de a una: driver por API oficial, prueba de credencial y reglas de divulgación de cada plataforma." }),
-    el("div", { class: "card", style: { overflowX: "auto" } }, el("table", {},
-      el("tr", {}, ["Red", "Estado", "Cómo se conecta", "Credencial", "Notas"].map(t => el("th", { textContent: t }))),
-      cs.map(c => el("tr", {},
-        el("td", {}, el("b", { textContent: c.label }), c.max_chars ? el("div", { class: "faint", textContent: c.max_chars + " caracteres" }) : null),
-        el("td", { class: K[c.status][1], textContent: K[c.status][0] + (c.floor ? " · tope " + c.floor : "") }),
-        el("td", {}, c.auth, c.docs ? el("div", {}, el("a", { href: c.docs, target: "_blank", rel: "noopener", class: "faint", textContent: "documentación" })) : null),
-        el("td", { class: "faint", textContent: c.credential_fields.join(", ") }),
-        el("td", { class: "muted" }, c.notes, c.next_step ? el("div", { class: "faint", textContent: "Siguiente paso: " + c.next_step }) : null))))),
-    el("p", { class: "faint", style: { marginTop: "14px" }, textContent: "Las credenciales se cargan como variables de entorno LUDUS_SECRET_<REF> con un JSON, por ejemplo LUDUS_SECRET_GALTURN_THREADS={\"access_token\":\"…\"}. Nunca van en la ficha del personaje." }));
+    el("p", { class: "lede", textContent: "El centro de mando: cada personaje frente a cada red. Tocá un cruce para ver qué falta, qué variable cargar y probar la llave sin publicar nada." }),
+    el("div", { class: "card", style: { overflowX: "auto" } }, el("table", { class: "matrix" },
+      el("tr", {}, el("th", { textContent: "" }), m.redes.map(r => el("th", { title: { api: "publica por API", manual: "a mano", planned: "planificada" }[r.status], textContent: r.label.replace(" (Discourse)", ""), class: r.status === "api" ? "" : "faint" }))),
+      m.personajes.map(p => el("tr", {},
+        el("th", {}, el("a", { href: "#/p/" + p.id, textContent: p.nombre }), el("div", {}, modeBadge(p.modo))),
+        m.redes.map(r => { const g = p.puertas[r.channel], k = CELL[g.state];
+          return el("td", { class: "cell " + k[1], title: g.state_label, onclick: () => showCell(p, g) }, el("span", { class: "dot", textContent: k[0] }), el("div", { class: "faint", textContent: k[2] })); }))))),
+    el("p", { class: "faint", style: { marginTop: "10px" } }, Object.entries(m.estados).map(([k, t]) => el("span", { style: { marginRight: "14px" } }, el("span", { class: CELL[k][1], textContent: (CELL[k][0] || "□") + " " }), t))),
+    detail,
+    el("h3", { textContent: "Guía por red", style: { margin: "30px 0 12px" } }),
+    ...cs.map(c => el("details", { class: "card", style: { marginBottom: "10px" } },
+      el("summary", {}, el("b", { textContent: c.label }), " ", el("span", { class: { api: "ok", manual: "warn", planned: "faint" }[c.status], textContent: { api: "· publica por API", manual: "· a mano", planned: "· planificada" }[c.status] + (c.floor ? " · tope " + c.floor : "") })),
+      el("p", { class: "muted", textContent: (c.account ? c.account + ". " : "") + c.notes }),
+      el("ol", {}, c.steps.map(t => el("li", { textContent: t }))),
+      el("div", { class: "faint" }, "Credencial: ", c.auth, " · campos: ", c.credential_fields.join(", "), c.max_chars ? " · " + c.max_chars + " caracteres" : "",
+        c.next_step ? el("div", { textContent: "Siguiente paso de Ludus: " + c.next_step }) : null,
+        c.docs ? el("div", {}, el("a", { href: c.docs, target: "_blank", rel: "noopener", textContent: "documentación" })) : null))));
+}
+
+/* ---------- Plan ---------- */
+async function viewPlan(v) {
+  let pl; try { pl = await api("/plan"); } catch (e) { return v.append(fail(e)); }
+  const EST = { "hecho": "ok", "en curso": "warn", "siguiente": "warn", "pendiente": "faint" };
+  const item = x => el("li", { style: { marginBottom: "10px" } }, el("b", { textContent: x.titulo }),
+    x.detalle ? el("div", { class: "muted", textContent: x.detalle }) : null,
+    x.personaje && x.canal ? el("a", { class: "faint", href: "#/conexiones", textContent: "abrir en Conexiones" }) : null);
+  const vos = pl.pendientes.filter(x => x.quien === "vos"), ludus = pl.pendientes.filter(x => x.quien !== "vos");
+  v.append(el("h2", { textContent: "Plan" }),
+    el("p", { class: "lede", textContent: "Seis fases para que los personajes vivan solos, y la lista viva de lo que falta: se recalcula con el estado real de Ludus." }),
+    el("div", { class: "grid", style: { gridTemplateColumns: "repeat(auto-fill, minmax(300px, 1fr))" } }, pl.fases.map(f => el("div", { class: "card" },
+      el("div", { class: "row" }, el("span", { class: "glyph", style: { fontFamily: "var(--serif)", fontSize: "26px", color: "var(--gold)" }, textContent: ROMAN[f.n - 1] }),
+        el("h3", { textContent: f.nombre }), el("span", { class: EST[f.estado] || "faint", textContent: f.estado })),
+      el("p", { class: "muted", style: { margin: "8px 0 0" }, textContent: f.que })))),
+    el("div", { class: "cols", style: { marginTop: "24px" } },
+      el("div", { class: "card" }, el("h3", { textContent: `Te toca a vos (${vos.length})` }),
+        vos.length ? el("ol", { style: { paddingLeft: "20px" } }, vos.map(item)) : el("p", { class: "ok", textContent: "Nada pendiente de tu lado." })),
+      el("div", { class: "card" }, el("h3", { textContent: `Le toca a Ludus (${ludus.length})` }),
+        ludus.length ? el("ol", { style: { paddingLeft: "20px" } }, ludus.map(item)) : el("p", { class: "ok", textContent: "Nada pendiente en el código." }))));
 }
 
 /* ---------- Auditoría ---------- */
@@ -430,7 +490,7 @@ async function route() {
   loadStatus();
   if (!state.personas.length) { try { state.personas = await api("/personas"); } catch {} }
   if (parts[0] === "p" && parts[1]) return viewPersona(v, parts[1], parts[2]);
-  ({ borradores: viewBorradores, conexiones: viewConexiones, auditoria: viewAuditoria, sistema: viewSistema }[parts[0]] || viewAtrio)(v);
+  ({ borradores: viewBorradores, conexiones: viewConexiones, plan: viewPlan, auditoria: viewAuditoria, sistema: viewSistema }[parts[0]] || viewAtrio)(v);
   window.scrollTo(0, 0);
 }
 $("#kill").onclick = async () => {

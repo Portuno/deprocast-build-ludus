@@ -49,7 +49,7 @@ def test_undisclosed_profile_forces_shadow(tmp_path, monkeypatch):
 
 
 def test_supervised_approve_goes_manual_without_driver(tmp_path, monkeypatch):
-    c, _ = make(tmp_path, monkeypatch, persona(Mode.SUPERVISED, linkedin=DISCLOSED))
+    c, _ = make(tmp_path, monkeypatch, persona(Mode.SUPERVISED, youtube=DISCLOSED))
     d = c.post("/events", json=EVENT).json()[0]
     assert d["status"] == "pending_review"
     assert [x["id"] for x in c.get("/reviews/pending").json()] == [d["id"]]
@@ -69,7 +69,7 @@ def test_autonomous_publishes_only_when_auditor_passes(tmp_path, monkeypatch):
     calls = []
 
     class Spy:
-        async def publish(self, parts, creds, reply_to, media=None):
+        async def publish(self, parts, creds, reply_to, media=None, cfg=None):
             calls.append(parts); return ["id1"]
 
     monkeypatch.setitem(pipeline.REGISTRY, Channel.x, Spy())
