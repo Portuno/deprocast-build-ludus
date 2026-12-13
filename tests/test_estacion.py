@@ -1,0 +1,150 @@
+"""La estación del Computer: transmisión, control compartido, preguntas al panel y seguridad del WebSocket."""
+import asyncio
+import json
+import re
+
+import pytest
+from fastapi.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
+
+from ludus import estacion
+
+from test_computer import FEED, ScriptLLM
+
+
+class Sink:
+    """Hace de panel conectado: junta lo que manda la estación."""
+
+    def __init__(self):
+        self.json, self.frames = [], []
+
+    async def send_json(self, m):
+        self.json.append(m)
+
+    async def send_bytes(self, b):
+        self.frames.append(b)
+
+    def last(self, t):
+        return next((m for m in reversed(self.json) if m.get("t") == t), None)
+
+
+async def _route(ctx):
+    async def fake(route):
+        path = route.request.url.split("linkedin.com", 1)[-1]
+        body = '<meta charset="utf-8"><title>Login</title><input placeholder=correo>' if path.startswith("/login") else FEED
+        await route.fulfill(status=200, content_type="text/html; charset=utf-8", body=body)
+    await ctx.route(re.compile(r"https://www\.linkedin\.com/.*"), fake)
+
+
+async def until(cond, timeout=8.0):
+    for _ in range(int(timeout / 0.05)):
+        if cond():
+            return
+        await asyncio.sleep(0.05)
+    raise AssertionError("no pasó a tiempo")
+
+
+@pytest.fixture
+async def station(tmp_path, monkeypatch):
+    pytest.importorskip("playwright.async_api")
+    monkeypatch.setenv("LUDUS_COMPUTER_DIR", str(tmp_path / "c"))
+    st = estacion.Station(on_context=_route)
+    sink = Sink()
+    await st.join(sink)
+    yield st, sink
+    await st.shutdown()
+
+
+async def test_abre_y_transmite_la_pantalla(station):
+    st, sink = station
+    await st.handle({"t": "abrir", "persona": "joaquin_galturn", "sitio": "linkedin"})
+    assert sink.frames and sink.frames[-1][:3] == b"\xff\xd8\xff"  # JPEG
+    assert sink.last("estado")["url"] == "https://www.linkedin.com/feed/"
+    await st.handle({"t": "abrir", "persona": "g", "sitio": "linkedin", "url": "https://evil.example/"})
+    assert "no es de LinkedIn" in sink.last("error")["texto"]
+    await st.handle({"t": "abrir", "persona": "g", "sitio": "forocoches"})
+    assert "no actúa" in sink.last("error")["texto"]
+
+
+async def test_la_persona_maneja_mouse_y_teclado(station):
+    st, sink = station
+    await st.handle({"t": "abrir", "persona": "g", "sitio": "linkedin"})
+    vp = st.page.viewport_size
+
+    async def click_on(sel):
+        b = await st.page.locator(sel).bounding_box()
+        await st.handle({"t": "mouse", "kind": "click", "x": (b["x"] + b["width"] / 2) / vp["width"],
+                         "y": (b["y"] + b["height"] / 2) / vp["height"]})
+    await click_on("#start")
+    assert await st.page.locator("#box").is_visible()
+    await click_on("[role=textbox]")
+    await st.handle({"t": "texto", "text": "Escrito a mano"})
+    await st.handle({"t": "tecla", "key": "rm -rf"})  # teclas fuera de la lista se ignoran
+    await click_on("#send")
+    assert await st.page.locator(".post").inner_text() == "Escrito a mano"
+
+
+async def test_el_agente_pregunta_y_la_persona_puede_tomar_el_control(station):
+    st, sink = station
+    posted = []
+
+    class FakeAPI:
+        async def get(self, path, **params):
+            if path == "/status":
+                return {"kill_switch": False}
+            if path == "/drafts":
+                return [{"id": "d1", "persona_id": "g", "channel": "linkedin", "body": ["Hola desde la estación"], "reply_to": None}]
+            return {"persona": {"channels": {"linkedin": {"via": "computer"}}}}
+
+        async def post(self, path, body):
+            posted.append((path, body))
+
+    st.llm, st.model, st.api = ScriptLLM([("click", "Empezar"), ("escribir", "Texto"), ("enviar", "Publicar")]), "m", FakeAPI()
+    await st.handle({"t": "abrir", "persona": "g", "sitio": "linkedin"})
+    await st.handle({"t": "tomar"})  # tomás el control antes de que arranque
+    await st.handle({"t": "cola"})
+    await asyncio.sleep(0.3)
+    assert not any(m.get("t") == "paso" for m in sink.json)  # en pausa: el agente espera
+    await st.handle({"t": "mouse", "kind": "move", "x": 0.5, "y": 0.5})
+    await st.handle({"t": "devolver"})
+    await until(lambda: st.question is not None)
+    assert st.question["tipo"] == "confirmar" and "Hola desde la estación" in st.question["texto"]
+    await st.handle({"t": "tecla", "key": "Enter"})  # mientras maneja el agente, tu teclado no llega
+    await st.handle({"t": "responder", "valor": True})
+    await until(lambda: sink.last("resultado") is not None)
+    assert posted and posted[0][0] == "/drafts/d1/published"
+    assert sink.last("estado")["control"] == "libre"
+    assert [m["accion"] for m in sink.json if m.get("t") == "paso"] == ["click", "escribir", "enviar"]
+
+
+async def test_login_pide_tomar_el_control(station):
+    st, sink = station
+    st.llm, st.model = ScriptLLM([("listo", "")]), "m"
+    await st.handle({"t": "leer", "persona": "g", "sitio": "linkedin", "url": "https://www.linkedin.com/login"})
+    await until(lambda: st.question is not None)
+    assert st.question["tipo"] == "control" and st.control == "humano"
+    await st.handle({"t": "ir", "url": "https://www.linkedin.com/feed/"})  # la persona inicia sesión
+    await st.handle({"t": "responder", "valor": True})
+    await until(lambda: sink.last("resultado") is not None)
+    assert sink.last("resultado")["texto"] == "leido"
+
+
+def test_websocket_pide_token_y_mismo_origen():
+    st = estacion.Station()
+    app = estacion.create_app(st, "secreto", ["https://ludus.example"])
+    c = TestClient(app)
+    page = c.get("/")
+    assert "frame-ancestors 'self' https://ludus.example" in page.headers["content-security-policy"]
+    with c.websocket_connect("/ws") as ws:
+        ws.send_text(json.dumps({"t": "hola", "token": "otro"}))
+        with pytest.raises(WebSocketDisconnect) as e:
+            ws.receive_text()
+        assert e.value.code == 4401
+    with pytest.raises(WebSocketDisconnect):
+        with c.websocket_connect("/ws", headers={"origin": "https://malo.example"}) as ws:
+            ws.receive_text()
+    with c.websocket_connect("/ws") as ws:
+        ws.send_text(json.dumps({"t": "hola", "token": "secreto"}))
+        m = ws.receive_json()
+        assert m["t"] == "estado" and m["control"] == "libre"
+        assert "forocoches" not in {s["sitio"] for s in m["sitios"]}

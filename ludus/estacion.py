@@ -1,0 +1,528 @@
+"""La estación del Computer: el navegador del agente, visible y manejable desde el panel.
+
+    python -m ludus.computer estacion --ludus https://tu-ludus.vercel.app
+
+Levanta un servidor chico (por defecto solo en 127.0.0.1:8770). Transmite la pantalla del
+Chromium del agente (screencast de CDP) por WebSocket y recibe de vuelta:
+
+  · órdenes: abrir una cuenta, leer, publicar lo aprobado, detener;
+  · el control: «tomar» pausa al agente y te deja usar mouse y teclado; «devolver» lo reanuda;
+  · respuestas: el agente pregunta antes de cada envío y cuando necesita que tomes el control.
+
+El panel de Ludus la muestra en un iframe (vista Computer). Seguridad:
+  · token aleatorio por arranque, que viaja en el fragmento de la URL (#t=…) y nunca en logs;
+  · el WebSocket solo acepta conexiones del mismo origen que la página de la estación;
+  · solo se deja embeber desde el panel indicado (CSP frame-ancestors);
+  · lo que escribís (incluida una contraseña en un login) va directo al navegador: no se guarda.
+    Fuera de 127.0.0.1, ponela detrás de HTTPS.
+"""
+from __future__ import annotations
+
+import asyncio
+import hmac
+import json
+import os
+import secrets
+from collections import deque
+from typing import Any, Awaitable, Callable
+from urllib.parse import urlparse
+
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi.responses import HTMLResponse
+
+from . import computer
+from .computer import ComputerError, Run
+
+SPECIAL_KEYS = {"Enter", "Backspace", "Tab", "Escape", "Delete", "ArrowLeft", "ArrowRight", "ArrowUp",
+                "ArrowDown", "Home", "End", "PageUp", "PageDown"}
+SHORTCUTS = {"Control+a", "Control+c", "Control+v", "Control+x", "Control+z", "Meta+a", "Meta+c", "Meta+v",
+             "Meta+x", "Meta+z", "Shift+Tab", "Shift+Enter"}
+
+
+class Station:
+    """Un navegador a la vez, compartido entre el agente y la persona."""
+
+    def __init__(self, llm=None, model: str = "", api=None, headless: bool = True,
+                 on_context: Callable[[Any], Awaitable[None]] | None = None):
+        self.llm, self.model, self.api, self.headless = llm, model, api, headless
+        self.on_context = on_context  # para tests: interceptar rutas
+        self.pw = self.ctx = self.page = self.cdp = None
+        self.persona = self.site = ""
+        self.clients: set = set()
+        self.control = "libre"  # libre | agente | humano
+        self.agent_ok = asyncio.Event()
+        self.agent_ok.set()
+        self.task: asyncio.Task | None = None
+        self.question: dict | None = None
+        self._answer: asyncio.Future | None = None
+        self.log: deque = deque(maxlen=200)
+        self.last_frame: bytes | None = None
+
+    # ---------- difusión ----------
+
+    def state(self) -> dict:
+        return {"t": "estado", "control": self.control, "persona": self.persona, "sitio": self.site,
+                "url": self.page.url if self.page else "", "trabajando": bool(self.task and not self.task.done()),
+                "pregunta": self.question, "agente": bool(self.llm), "ludus": bool(self.api),
+                "sitios": [{"sitio": k, "label": s.label, "policy": s.policy} for k, s in computer.SITES.items()
+                           if s.policy != "prohibido"]}
+
+    async def _send(self, msg: dict | bytes) -> None:
+        for c in list(self.clients):
+            try:
+                await (c.send_bytes(msg) if isinstance(msg, bytes) else c.send_json(msg))
+            except Exception:
+                self.clients.discard(c)
+
+    async def broadcast_state(self) -> None:
+        await self._send(self.state())
+
+    def _emit(self, msg: dict) -> None:
+        self.log.append(msg)
+        asyncio.get_running_loop().create_task(self._send(msg))
+
+    async def join(self, client) -> None:
+        self.clients.add(client)
+        await client.send_json(self.state())
+        for m in list(self.log)[-40:]:
+            await client.send_json(m)
+        if self.last_frame:
+            await client.send_bytes(self.last_frame)
+
+    # ---------- navegador ----------
+
+    async def open(self, persona_id: str, site_key: str, url: str | None = None, write: bool = False):
+        site = computer.check_policy(site_key, write=write)
+        if url and not computer.on_site(url, site):
+            raise ComputerError(f"esa URL no es de {site.label}")
+        if self.ctx and (self.persona, self.site) != (persona_id, site_key):
+            await self.close()
+        if self.pw is None:
+            from playwright.async_api import async_playwright
+            self.pw = await async_playwright().start()
+        if self.ctx is None:
+            self.ctx = await computer.open_context(self.pw, persona_id, site, headless=self.headless)
+            if self.on_context:
+                await self.on_context(self.ctx)
+            self.ctx.on("page", lambda p: asyncio.get_running_loop().create_task(self._attach(p)))
+            self.persona, self.site = persona_id, site_key
+            page = self.ctx.pages[0] if self.ctx.pages else await self.ctx.new_page()
+        else:
+            page = self.page
+        await page.goto(url or site.home)
+        await self._attach(page)
+        return page
+
+    async def _attach(self, page) -> None:
+        if self.cdp:
+            try:
+                await self.cdp.send("Page.stopScreencast")
+                await self.cdp.detach()
+            except Exception:
+                pass
+        self.page = page
+        page.on("framenavigated", lambda f: asyncio.get_running_loop().create_task(self.broadcast_state())
+                if f == page.main_frame else None)
+        self.cdp = await page.context.new_cdp_session(page)
+        cdp = self.cdp
+
+        async def ack(sid) -> None:
+            try:
+                await cdp.send("Page.screencastFrameAck", {"sessionId": sid})
+            except Exception:
+                pass  # la página se cerró entre el cuadro y el acuse
+
+        def on_frame(p: dict) -> None:
+            import base64
+            asyncio.get_running_loop().create_task(ack(p["sessionId"]))
+            self.last_frame = base64.b64decode(p["data"])
+            asyncio.get_running_loop().create_task(self._send(self.last_frame))
+
+        cdp.on("Page.screencastFrame", on_frame)
+        await cdp.send("Page.startScreencast", {"format": "jpeg", "quality": 60, "maxWidth": 1280, "maxHeight": 900})
+        # Una página quieta no manda cuadros nuevos: enviamos uno ya.
+        self.last_frame = await page.screenshot(type="jpeg", quality=60)
+        await self._send(self.last_frame)
+        await self.broadcast_state()
+
+    async def close(self) -> None:
+        if self.ctx:
+            try:
+                await self.ctx.close()  # el perfil persistente guarda la sesión al cerrar
+            except Exception:
+                pass
+        self.ctx = self.page = self.cdp = None
+        self.persona = self.site = ""
+        self.last_frame = None
+        await self.broadcast_state()
+
+    async def shutdown(self) -> None:
+        await self.stop_task()
+        await self.close()
+        if self.pw:
+            await self.pw.stop()
+            self.pw = None
+
+    # ---------- control compartido ----------
+
+    async def gate(self) -> None:
+        await self.agent_ok.wait()
+
+    async def take(self) -> None:
+        self.control = "humano"
+        self.agent_ok.clear()
+        await self.broadcast_state()
+
+    async def give_back(self) -> None:
+        self.control = "agente" if self.task and not self.task.done() else "libre"
+        self.agent_ok.set()
+        await self.broadcast_state()
+
+    async def _ask(self, kind: str, text: str) -> bool:
+        self.question = {"tipo": kind, "texto": text}
+        self._answer = asyncio.get_running_loop().create_future()
+        await self.broadcast_state()
+        try:
+            return bool(await self._answer)
+        finally:
+            self.question, self._answer = None, None
+            await self.broadcast_state()
+
+    async def ask_takeover(self, text: str) -> bool:
+        await self.take()
+        ok = await self._ask("control", text)
+        await self.give_back()
+        return ok
+
+    async def ask_confirm(self, text: str) -> bool:
+        return await self._ask("confirmar", text)
+
+    def answer(self, value: bool) -> None:
+        if self._answer and not self._answer.done():
+            self._answer.set_result(value)
+
+    # ---------- trabajos del agente ----------
+
+    def _need_agent(self) -> None:
+        if not self.llm:
+            raise ComputerError("la estación no tiene LLM: definí LUDUS_LLM_BASE_URL y LUDUS_LLM_API_KEY")
+        if self.task and not self.task.done():
+            raise ComputerError("el agente ya está trabajando")
+
+    def _start(self, coro) -> None:
+        async def wrapped():
+            if self.control != "humano":  # si lo tenés vos, el agente espera a que lo devuelvas
+                self.control = "agente"
+                self.agent_ok.set()
+            await self.broadcast_state()
+            try:
+                await coro
+            except asyncio.CancelledError:
+                self._emit({"t": "resultado", "texto": "detenido"})
+            except Exception as e:
+                self._emit({"t": "error", "texto": f"{type(e).__name__}: {str(e)[:300]}"})
+            finally:
+                self.control = "libre"
+                self.agent_ok.set()
+                await self.broadcast_state()
+        self.task = asyncio.get_running_loop().create_task(wrapped())
+
+    def _step(self, step: dict) -> None:
+        self._emit({"t": "paso"} | step)
+
+    async def read(self, persona_id: str, site_key: str, url: str | None) -> None:
+        self._need_agent()
+        page = await self.open(persona_id, site_key, url)
+        site = computer.SITES[site_key]
+
+        async def job():
+            run = await computer.drive(page, Run(persona_id, site_key, computer.goal_for("leer", site, url), "leer"),
+                                       self.llm, self.model, takeover=self.ask_takeover, confirm=self.ask_confirm,
+                                       gate=self.gate, on_step=self._step)
+            self._emit({"t": "resultado", "texto": run.result, "lectura": run.read[:3000]})
+        self._start(job())
+
+    async def queue(self, limit: int = 3) -> None:
+        self._need_agent()
+        if not self.api:
+            raise ComputerError("la estación no conoce Ludus: arrancala con --ludus y LUDUS_ADMIN_TOKEN")
+
+        async def open_page(pid, site, url):
+            key = next(k for k, s in computer.SITES.items() if s is site)
+            page = await self.open(pid, key, url, write=True)
+
+            async def noop():
+                pass
+            return page, noop
+
+        async def job():
+            res = await computer.process_queue(self.api, self.llm, self.model, open_page, takeover=self.ask_takeover,
+                                               confirm=self.ask_confirm, limit=limit, gate=self.gate, on_step=self._step)
+            self._emit({"t": "resultado", "texto": f"cola: {len(res)} borrador(es)", "cola": res})
+        self._start(job())
+
+    async def stop_task(self) -> None:
+        if self.task and not self.task.done():
+            self.answer(False)
+            self.task.cancel()
+            try:
+                await self.task
+            except BaseException:
+                pass
+
+    # ---------- entrada de la persona ----------
+
+    async def human_input(self, m: dict) -> None:
+        if self.control == "agente" or not self.page:
+            return  # primero hay que tomar el control
+        vp = self.page.viewport_size or {"width": 1280, "height": 900}
+        t = m.get("t")
+        if t == "mouse":
+            x = max(0.0, min(1.0, float(m.get("x", 0)))) * vp["width"]
+            y = max(0.0, min(1.0, float(m.get("y", 0)))) * vp["height"]
+            kind = m.get("kind")
+            btn = m.get("button", "left") if m.get("button") in ("left", "right", "middle") else "left"
+            if kind == "click":
+                await self.page.mouse.click(x, y, button=btn, click_count=int(m.get("clicks", 1)) or 1)
+            elif kind == "move":
+                await self.page.mouse.move(x, y)
+            elif kind == "wheel":
+                await self.page.mouse.move(x, y)
+                await self.page.mouse.wheel(float(m.get("dx", 0)), float(m.get("dy", 0)))
+        elif t == "texto":
+            await self.page.keyboard.insert_text(str(m.get("text", ""))[:5000])
+        elif t == "tecla":
+            key = str(m.get("key", ""))
+            if key in SPECIAL_KEYS or key in SHORTCUTS:
+                await self.page.keyboard.press(key)
+        elif t == "ir":
+            url = str(m.get("url", ""))
+            site = computer.SITES.get(self.site)
+            if site and computer.on_site(url, site):
+                await self.page.goto(url)
+        elif t == "atras":
+            await self.page.go_back()
+
+    # ---------- despachador ----------
+
+    async def handle(self, m: dict) -> None:
+        t = m.get("t")
+        try:
+            if t == "abrir":
+                await self.open(m["persona"], m["sitio"], m.get("url") or None)
+            elif t == "leer":
+                await self.read(m["persona"], m["sitio"], m.get("url") or None)
+            elif t == "cola":
+                await self.queue(int(m.get("max", 3)))
+            elif t == "tomar":
+                await self.take()
+            elif t == "devolver":
+                await self.give_back()
+            elif t == "responder":
+                self.answer(bool(m.get("valor")))
+            elif t == "detener":
+                await self.stop_task()
+            elif t == "cerrar":
+                await self.stop_task()
+                await self.close()
+            elif t in ("mouse", "texto", "tecla", "ir", "atras"):
+                await self.human_input(m)
+        except (ComputerError, KeyError, ValueError) as e:
+            await self._send({"t": "error", "texto": str(e)})
+
+
+# ---------- servidor ----------
+
+def create_app(station: Station, token: str, panel_origins: list[str]):
+    from contextlib import asynccontextmanager
+
+    @asynccontextmanager
+    async def lifespan(_):
+        yield
+        await station.shutdown()
+
+    app = FastAPI(title="Ludus · estación del Computer", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
+    ancestors = " ".join(["'self'"] + [o for o in panel_origins if o])
+
+    @app.get("/", response_class=HTMLResponse)
+    def page():
+        return HTMLResponse(PAGE, headers={
+            "Content-Security-Policy": f"default-src 'self'; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; "
+                                       f"script-src 'self' 'unsafe-inline'; connect-src 'self' ws: wss:; "
+                                       f"frame-ancestors {ancestors}",
+            "Referrer-Policy": "no-referrer", "Cache-Control": "no-store"})
+
+    @app.get("/salud")
+    def health():
+        return {"ok": True, "estacion": "ludus"}
+
+    @app.websocket("/ws")
+    async def ws(socket: WebSocket):
+        host = socket.headers.get("host", "")
+        origin = socket.headers.get("origin", "")
+        if origin and urlparse(origin).netloc != host:
+            await socket.close(code=4403)  # solo desde la página de la propia estación
+            return
+        await socket.accept()
+        try:
+            hello = json.loads(await asyncio.wait_for(socket.receive_text(), timeout=10))
+        except Exception:
+            await socket.close(code=4401)
+            return
+        if hello.get("t") != "hola" or not hmac.compare_digest(str(hello.get("token", "")), token):
+            await socket.close(code=4401)
+            return
+        await station.join(socket)
+        try:
+            while True:
+                msg = json.loads(await socket.receive_text())
+                if isinstance(msg, dict):
+                    await station.handle(msg)
+        except (WebSocketDisconnect, RuntimeError):
+            pass
+        finally:
+            station.clients.discard(socket)
+
+    return app
+
+
+def serve(args) -> None:
+    import uvicorn
+    token = os.environ.get("LUDUS_COMPUTER_TOKEN") or secrets.token_urlsafe(18)
+    llm = model = None
+    try:
+        llm, model = computer._llm()
+    except SystemExit:
+        print("Aviso: sin LLM (LUDUS_LLM_BASE_URL/API_KEY). Podés abrir cuentas y tomar el control; el agente no.")
+    api = computer.LudusAPI(args.ludus, os.environ.get("LUDUS_ADMIN_TOKEN", "")) if args.ludus else None
+    origins = [f"{urlparse(u).scheme}://{urlparse(u).netloc}" for u in [args.ludus, *args.panel] if u]
+    station = Station(llm, model or "", api, headless=not args.ventana)
+    app = create_app(station, token, origins)
+    if args.host not in ("127.0.0.1", "localhost", "::1"):
+        print("Ojo: la estación queda expuesta fuera de esta máquina. Ponela detrás de HTTPS.")
+    url = f"http://{'127.0.0.1' if args.host in ('0.0.0.0', '::') else args.host}:{args.puerto}/#t={token}"
+    print(f"\nEstación lista. Pegá esta dirección en el panel de Ludus (vista Computer):\n\n  {url}\n")
+    uvicorn.run(app, host=args.host, port=args.puerto, log_level="warning")
+
+
+PAGE = r"""<!doctype html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Ludus · Computer</title>
+<style>
+  :root { color-scheme: dark; --bg:#14120f; --card:#1d1a16; --line:#332e26; --ink:#ece6da; --muted:#a39b8b; --gold:#c9a227; --ok:#5fb98a; --bad:#e0685c; --warn:#e2a23b }
+  * { box-sizing:border-box } body { margin:0; font:14px/1.5 system-ui,sans-serif; background:var(--bg); color:var(--ink) }
+  .bar { display:flex; gap:8px; flex-wrap:wrap; align-items:center; padding:10px 12px; border-bottom:1px solid var(--line) }
+  button, input, select { font:inherit; color:var(--ink); background:var(--card); border:1px solid var(--line); border-radius:8px; padding:6px 10px }
+  button { cursor:pointer } button:disabled { opacity:.4; cursor:not-allowed } button.gold { background:var(--gold); color:#16130a; border-color:var(--gold); font-weight:600 }
+  .pill { border-radius:999px; padding:2px 10px; border:1px solid var(--line); font-size:12px }
+  .pill.agente { color:var(--warn); border-color:var(--warn) } .pill.humano { color:var(--ok); border-color:var(--ok) }
+  .wrap { display:grid; grid-template-columns:minmax(0,1fr) 300px; gap:12px; padding:12px }
+  @media (max-width:900px) { .wrap { grid-template-columns:1fr } }
+  .screen { position:relative; background:#000; border:1px solid var(--line); border-radius:10px; overflow:hidden; outline:none }
+  .screen.humano { border-color:var(--ok); box-shadow:0 0 0 2px color-mix(in srgb, var(--ok) 40%, transparent) }
+  .screen img { display:block; width:100%; height:auto; user-select:none; -webkit-user-drag:none }
+  .screen .empty { padding:80px 20px; text-align:center; color:var(--muted) }
+  .side { display:flex; flex-direction:column; gap:12px }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:12px }
+  .q { border-color:var(--gold) } .q p { white-space:pre-wrap; margin:0 0 10px }
+  .log { max-height:46vh; overflow:auto; font-size:12px; color:var(--muted) } .log div { padding:3px 0; border-bottom:1px solid var(--line) }
+  .err { color:var(--bad) } .url { color:var(--muted); font-size:12px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:40ch }
+  .hint { color:var(--muted); font-size:12px }
+</style></head><body>
+<div class="bar">
+  <b style="letter-spacing:.2em;color:var(--gold)">COMPUTER</b>
+  <span id="ctl" class="pill">desconectado</span>
+  <input id="persona" value="joaquin_galturn" size="16" aria-label="personaje">
+  <select id="sitio" aria-label="sitio"></select>
+  <input id="url" placeholder="URL (opcional)" size="28" aria-label="URL">
+  <button id="abrir">Abrir</button>
+  <button id="leer">Leer (agente)</button>
+  <button id="cola" class="gold">Publicar lo aprobado</button>
+  <button id="detener">Detener</button>
+  <span id="where" class="url"></span>
+</div>
+<div class="wrap">
+  <div>
+    <div id="screen" class="screen" tabindex="0"><div class="empty" id="empty">Abrí una cuenta para ver su navegador.</div><img id="img" alt="Pantalla del Computer" hidden></div>
+    <div class="bar" style="border:none;padding:8px 0">
+      <button id="tomar">Tomar el control</button><button id="devolver">Devolver al agente</button>
+      <button id="atras">← Atrás</button><button id="cerrar">Cerrar navegador</button>
+      <span class="hint">Con el control tomado, hacé clic en la pantalla y escribí. Pegar (Ctrl+V) también funciona.</span>
+    </div>
+  </div>
+  <div class="side">
+    <div id="q" class="card q" hidden><p id="qtext"></p><button id="si" class="gold"></button> <button id="no"></button></div>
+    <div class="card"><b>Lo que hace</b><div id="log" class="log"></div></div>
+    <div class="card" id="leido" hidden><b>Lo que leyó</b><div id="lectura" class="log" style="white-space:pre-wrap"></div></div>
+  </div>
+</div>
+<script>
+const $ = s => document.querySelector(s);
+const token = new URLSearchParams(location.hash.slice(1)).get("t") || "";
+let ws, st = {}, lastUrl = null, moveAt = 0;
+const send = m => ws && ws.readyState === 1 && ws.send(JSON.stringify(m));
+const line = (txt, cls) => { const d = document.createElement("div"); d.textContent = txt; if (cls) d.className = cls; $("#log").prepend(d); };
+function connect() {
+  ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/ws");
+  ws.binaryType = "blob";
+  ws.onopen = () => send({ t: "hola", token });
+  ws.onclose = e => { $("#ctl").textContent = e.code === 4401 ? "token inválido" : "desconectado"; $("#ctl").className = "pill"; if (e.code !== 4401) setTimeout(connect, 2000); };
+  ws.onmessage = ev => {
+    if (ev.data instanceof Blob) {
+      const u = URL.createObjectURL(ev.data); $("#img").src = u; $("#img").hidden = false; $("#empty").hidden = true;
+      if (lastUrl) URL.revokeObjectURL(lastUrl); lastUrl = u; return;
+    }
+    const m = JSON.parse(ev.data);
+    if (m.t === "estado") return paint(m);
+    if (m.t === "paso") line((m.error ? "✕ " : "→ ") + m.accion + (m.ref ? " [" + m.ref + "]" : "") + (m.url ? " " + m.url : "") + (m.motivo ? ": " + m.motivo : "") + (m.error ? " — " + m.error : ""), m.error ? "err" : "");
+    if (m.t === "error") line("Error: " + m.texto, "err");
+    if (m.t === "resultado") { line("✓ " + m.texto); if (m.lectura) { $("#leido").hidden = false; $("#lectura").textContent = m.lectura; } if (m.cola) m.cola.forEach(r => line("  " + r.borrador + ": " + r.resultado)); }
+  };
+}
+function paint(m) {
+  st = m;
+  const names = { libre: "libre", agente: "el agente maneja", humano: "manejás vos" };
+  $("#ctl").textContent = names[m.control] || m.control; $("#ctl").className = "pill " + m.control;
+  $("#screen").className = "screen " + m.control;
+  $("#where").textContent = m.url ? (m.persona + " · " + m.url) : "";
+  const sel = $("#sitio");
+  if (!sel.options.length) m.sitios.forEach(s => sel.append(new Option(s.label + (s.policy === "usar_api" ? " (solo leer)" : ""), s.sitio)));
+  $("#leer").disabled = !m.agente || m.trabajando; $("#cola").disabled = !m.agente || !m.ludus || m.trabajando;
+  $("#cola").title = m.ludus ? "" : "Arrancá la estación con --ludus";
+  $("#detener").disabled = !m.trabajando; $("#tomar").disabled = m.control === "humano" || !m.url; $("#devolver").disabled = m.control !== "humano";
+  const q = m.pregunta;
+  $("#q").hidden = !q;
+  if (q) {
+    $("#qtext").textContent = q.texto;
+    $("#si").textContent = q.tipo === "confirmar" ? "Sí, publicar" : "Listo, sigue el agente";
+    $("#no").textContent = "Cancelar";
+  }
+}
+const sel = () => ({ persona: $("#persona").value.trim(), sitio: $("#sitio").value, url: $("#url").value.trim() });
+$("#abrir").onclick = () => send({ t: "abrir", ...sel() });
+$("#leer").onclick = () => send({ t: "leer", ...sel() });
+$("#cola").onclick = () => send({ t: "cola" });
+$("#detener").onclick = () => send({ t: "detener" });
+$("#tomar").onclick = () => { send({ t: "tomar" }); $("#screen").focus(); };
+$("#devolver").onclick = () => send({ t: "devolver" });
+$("#atras").onclick = () => send({ t: "atras" });
+$("#cerrar").onclick = () => confirm("¿Cerrar el navegador? La sesión queda guardada.") && send({ t: "cerrar" });
+$("#si").onclick = () => send({ t: "responder", valor: true });
+$("#no").onclick = () => send({ t: "responder", valor: false });
+const pos = e => { const r = $("#img").getBoundingClientRect(); return { x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height }; };
+const mine = () => st.control !== "agente";
+$("#img").addEventListener("click", e => { if (!mine()) return; $("#screen").focus(); send({ t: "mouse", kind: "click", clicks: e.detail > 1 ? 2 : 1, ...pos(e) }); });
+$("#img").addEventListener("contextmenu", e => { e.preventDefault(); if (mine()) send({ t: "mouse", kind: "click", button: "right", ...pos(e) }); });
+$("#img").addEventListener("mousemove", e => { if (!mine() || Date.now() - moveAt < 60) return; moveAt = Date.now(); send({ t: "mouse", kind: "move", ...pos(e) }); });
+$("#img").addEventListener("wheel", e => { if (!mine()) return; e.preventDefault(); send({ t: "mouse", kind: "wheel", dx: e.deltaX, dy: e.deltaY, ...pos(e) }); }, { passive: false });
+$("#screen").addEventListener("keydown", e => {
+  if (!mine()) return;
+  const mod = (e.ctrlKey ? "Control+" : "") + (e.metaKey ? "Meta+" : "") + (e.shiftKey && e.key.length > 1 ? "Shift+" : "");
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "v") return;  // lo maneja «paste»
+  if (e.key.length === 1 && !e.ctrlKey && !e.metaKey) { send({ t: "texto", text: e.key }); e.preventDefault(); return; }
+  send({ t: "tecla", key: mod + (e.key.length === 1 ? e.key.toLowerCase() : e.key) }); e.preventDefault();
+});
+$("#screen").addEventListener("paste", e => { if (!mine()) return; const t = e.clipboardData.getData("text"); if (t) send({ t: "texto", text: t }); e.preventDefault(); });
+connect();
+</script></body></html>
+"""

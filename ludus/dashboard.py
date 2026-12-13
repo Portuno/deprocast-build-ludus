@@ -106,6 +106,7 @@ HTML = r"""<!DOCTYPE html>
     <a href="#/borradores" data-r="borradores">Borradores <span id="npend" class="faint"></span></a>
     <a href="#/conexiones" data-r="conexiones">Conexiones</a>
     <a href="#/plan" data-r="plan">Plan</a>
+    <a href="#/computer" data-r="computer">Computer</a>
     <a href="#/auditoria" data-r="auditoria">Auditoría</a>
     <a href="#/sistema" data-r="sistema">Sistema</a>
   </nav>
@@ -470,6 +471,39 @@ async function viewAuditoria(v) {
       el("pre", { class: "faint", style: { margin: "2px 0 0", whiteSpace: "pre-wrap" }, textContent: JSON.stringify(e.payload) })))));
 }
 
+/* ---------- Computer ---------- */
+function estacionURL(raw) {
+  try { const u = new URL(raw); return /^https?:$/.test(u.protocol) && u.hash.includes("t=") ? u.href : null; } catch { return null; }
+}
+async function viewComputer(v) {
+  const saved = localStorage.getItem("ludus_estacion") || "";
+  const input = el("input", { type: "url", value: saved, placeholder: "http://127.0.0.1:8770/#t=…", style: { flex: "1", minWidth: "260px" } });
+  const frameBox = el("div");
+  const show = () => {
+    const url = estacionURL(input.value.trim());
+    frameBox.replaceChildren();
+    if (!url) return frameBox.append(el("p", { class: "muted", textContent: input.value.trim() ? "Esa dirección no parece la de una estación: tiene que terminar en #t=… (la imprime la estación al arrancar)." : "" }));
+    localStorage.setItem("ludus_estacion", input.value.trim());
+    frameBox.append(
+      el("iframe", { src: url, title: "Computer de Ludus", allow: "local-network-access; clipboard-read; clipboard-write",
+        style: { width: "100%", height: "82vh", border: "1px solid var(--line)", borderRadius: "14px", background: "#14120f" } }),
+      el("p", { class: "faint" }, "¿No carga? Puede que tu navegador bloquee embeber una dirección local: ",
+        el("a", { href: url, target: "_blank", rel: "noopener", textContent: "abrila en otra pestaña" }), " (es la misma vista)."));
+  };
+  const cmd = `LUDUS_ADMIN_TOKEN=… LUDUS_LLM_BASE_URL=… LUDUS_LLM_API_KEY=… python -m ludus.computer estacion --ludus ${location.origin}`;
+  v.append(el("h2", { textContent: "Computer" }),
+    el("p", { class: "lede", textContent: "El navegador de los personajes, en vivo. Mirás lo que hace el agente, respondés sus preguntas antes de cada envío y tomás el control cuando hace falta: login, 2FA, captcha o lo que quieras hacer vos." }),
+    el("div", { class: "card", style: { marginBottom: "14px" } },
+      el("label", { class: "f", textContent: "1 · En tu máquina (o un servidor), arrancá la estación" }),
+      el("pre", { class: "code", textContent: cmd }),
+      el("label", { class: "f", textContent: "2 · Pegá la dirección que imprime (con su #t=…)" }),
+      el("div", { class: "row" }, input, el("button", { class: "primary", textContent: "Conectar", onclick: show }),
+        el("button", { textContent: "Olvidar", onclick: () => { localStorage.removeItem("ludus_estacion"); input.value = ""; show(); } })),
+      el("p", { class: "faint", textContent: "La estación corre donde está el navegador, no en Vercel. La contraseña que escribas en un login va directo a ese navegador y no se guarda en ningún lado: queda solo la sesión, en tu máquina." })),
+    frameBox);
+  if (saved) show();
+}
+
 /* ---------- Sistema ---------- */
 async function viewSistema(v) {
   let m; try { m = await api("/mcp/info"); } catch (e) { return v.append(fail(e)); }
@@ -501,7 +535,7 @@ async function route() {
   loadStatus();
   if (!state.personas.length) { try { state.personas = await api("/personas"); } catch {} }
   if (parts[0] === "p" && parts[1]) return viewPersona(v, parts[1], parts[2]);
-  ({ borradores: viewBorradores, conexiones: viewConexiones, plan: viewPlan, auditoria: viewAuditoria, sistema: viewSistema }[parts[0]] || viewAtrio)(v);
+  ({ borradores: viewBorradores, conexiones: viewConexiones, plan: viewPlan, computer: viewComputer, auditoria: viewAuditoria, sistema: viewSistema }[parts[0]] || viewAtrio)(v);
   window.scrollTo(0, 0);
 }
 $("#kill").onclick = async () => {

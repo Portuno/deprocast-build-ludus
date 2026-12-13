@@ -77,6 +77,51 @@ Para sumar un sitio hay que agregarlo a `SITES` con su política, y leer antes s
 - Guardar contraseñas en Vercel o en un JSON.
 - Granjas de cuentas: el segundo personaje entra recién cuando Galturn tenga métricas y cero incidentes [L].
 
+## Verlo y manejarlo desde el panel
+
+La **estación** es el Computer servido como página: transmite en vivo la pantalla del navegador del agente y recibe tu mouse y teclado. El panel la muestra en la vista **Computer**.
+
+```bash
+LUDUS_ADMIN_TOKEN=… LUDUS_LLM_BASE_URL=… LUDUS_LLM_API_KEY=… python -m ludus.computer estacion --ludus https://tu-ludus.vercel.app
+```
+
+Al arrancar imprime una dirección como `http://127.0.0.1:8770/#t=…`. Pegala en Panel → Computer → Conectar. Desde ahí podés:
+
+- **Abrir** una cuenta (personaje + sitio): para iniciar sesión, la primera vez, a mano.
+- **Leer (agente)** o **Publicar lo aprobado**: mirás cada paso en vivo.
+- **Responder las preguntas:** antes de cada envío («¿Publico?») y cuando el agente pide que tomes el control (login, 2FA, captcha).
+- **Tomar el control** en cualquier momento: el agente se pausa y espera a que lo devuelvas.
+
+```mermaid
+sequenceDiagram
+    participant P as Panel (Vercel)
+    participant E as Estación (tu máquina)
+    participant B as Chromium
+    participant L as Ludus API
+    P->>E: iframe + WebSocket con token
+    E->>B: screencast (CDP)
+    B-->>P: cuadros JPEG en vivo
+    P->>E: Publicar lo aprobado
+    E->>L: GET /drafts?status=ready_manual
+    E->>B: el agente hace clic y escribe el texto aprobado
+    E-->>P: «¿Publico?»
+    P->>E: Sí
+    E->>B: envía
+    E->>L: POST /drafts/{id}/published (URL + hashes)
+    P->>E: Tomar el control
+    Note over E,B: el agente espera; mouse y teclado son tuyos
+```
+
+Seguridad:
+
+- El token cambia en cada arranque y viaja en el fragmento `#t=…`, que no llega a ningún log.
+- El WebSocket solo acepta la página de la propia estación.
+- Solo el panel indicado en `--ludus` (o `--panel`) puede embeberla.
+- Por defecto escucha solo en 127.0.0.1. En un servidor, ponela detrás de HTTPS (por ejemplo, un túnel).
+- Lo que tipeás, incluida una contraseña, va directo al navegador y no se guarda.
+
+Si tu navegador no deja embeber una dirección local, el panel ofrece abrirla en otra pestaña: es la misma vista.
+
 ## Cómo se usa hoy (fase I del documento)
 
 En tu máquina:
@@ -110,7 +155,7 @@ En la ficha de Galturn (`tenants/*.json`), el canal de LinkedIn queda así:
 
 ## Siguientes pasos [P]
 
-1. **Ver el Computer desde el panel.** Transmitir la pantalla (screencast por CDP) y un botón «tomar control», para no depender de la terminal. Sirve también para correrlo en un servidor con pantalla virtual en vez de en tu PC.
-2. **Más acciones tipadas.** Like y conectar con una nota aprobada, cada una con su presupuesto diario.
-3. **Lectura como sensor.** Lo que lee el Computer entra como contexto de encargos («qué se está diciendo»), siempre citando la URL.
-4. **Sesiones en bóveda cifrada** cuando exista Postgres.
+1. **Más acciones tipadas.** Like y conectar con una nota aprobada, cada una con su presupuesto diario.
+2. **Lectura como sensor.** Lo que lee el Computer entra como contexto de encargos («qué se está diciendo»), siempre citando la URL.
+3. **Sesiones en bóveda cifrada** cuando exista Postgres.
+4. **Estación en un servidor** con un túnel HTTPS, para no depender de que tu PC esté prendida.

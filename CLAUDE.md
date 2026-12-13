@@ -32,6 +32,8 @@ No se usan navegadores antidetect, proxies para esquivar detección ni scraping 
 - `via: computer` nunca pasa de SUPERVISED (`governance.effective_mode`).
 - A Ludus solo van hashes de las capturas. Las imágenes quedan en la máquina.
 - Playwright es una dependencia opcional (`.[computer]`): nunca va en `requirements.txt` (Vercel).
+- La estación (`ludus/estacion.py`) exige token y mismo origen en el WebSocket, y `frame-ancestors` restringido.
+  Mientras maneja el agente, la entrada humana se ignora. «Tomar» pausa al agente en `gate()`.
 
 ## Personajes
 

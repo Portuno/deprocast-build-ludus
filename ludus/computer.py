@@ -214,15 +214,34 @@ async def _shot(page, run: Run, tag: str) -> None:
     run.evidence[tag] = {"archivo": str(path), "sha256": hashlib.sha256(data).hexdigest(), "url": page.url, "ts": ts}
 
 
-async def drive(page, run: Run, llm, model: str, *, takeover: Ask, confirm: Ask, max_steps: int = 15) -> Run:
-    """Lleva la página hasta cumplir `run.goal`. Devuelve la corrida con pasos y evidencia."""
+async def drive(page, run: Run, llm, model: str, *, takeover: Ask, confirm: Ask, max_steps: int = 15,
+                gate: Callable[[], Awaitable[None]] | None = None,
+                on_step: Callable[[dict], Any] | None = None) -> Run:
+    """Lleva la página hasta cumplir `run.goal`. Devuelve la corrida con pasos y evidencia.
+
+    `gate` se espera antes de cada paso: si una persona tomó el control, el agente aguarda.
+    `on_step` recibe cada paso (para mostrarlo en vivo).
+    """
     site = SITES[run.site]
+
+    def log(step: dict) -> None:
+        run.steps.append(step)
+        if on_step:
+            on_step(step)
+
+    def err(step: dict, msg: str) -> None:
+        step["error"] = msg
+        if on_step:
+            on_step({"accion": step.get("accion"), "error": msg})
+
     write = run.kind != "leer"
     typed = False
     await _shot(page, run, "antes")
     for _ in range(max_steps):
+        if gate:
+            await gate()
         if any(mk in urlparse(page.url).path for mk in site.login_markers):
-            run.steps.append({"accion": "ayuda", "motivo": "pantalla de inicio de sesión"})
+            log({"accion": "ayuda", "motivo": "pantalla de inicio de sesión"})
             if not await takeover(f"{site.label} pide iniciar sesión. Hacelo en la ventana y confirmá."):
                 run.result = "cancelado"
                 return run
@@ -233,10 +252,10 @@ async def drive(page, run: Run, llm, model: str, *, takeover: Ask, confirm: Ask,
         raw, _ = await llm.complete(task="computer", model=model, system=SYSTEM, user=user)
         step = _parse(raw)
         act = step.get("accion")
-        run.steps.append(step)
+        log(step)
         refs = {e["ref"] for e in obs["elements"]}
         if act in ("click", "escribir", "enviar") and step.get("ref") not in refs:
-            run.steps[-1] = step | {"error": "ref inexistente"}
+            err(step, "ref inexistente")
             continue
         loc = page.locator(f'[data-ludus-ref="{step.get("ref")}"]')
         if act == "click":
@@ -248,12 +267,14 @@ async def drive(page, run: Run, llm, model: str, *, takeover: Ask, confirm: Ask,
             typed = True
         elif act == "enviar":
             if not write or not typed:
-                run.steps[-1] = step | {"error": "no se envía sin haber escrito el texto aprobado"}
+                err(step, "no se envía sin haber escrito el texto aprobado")
                 continue
             await _shot(page, run, "antes_de_enviar")
             if not await confirm(f"¿Publico en {site.label}?\n«{run.text}»"):
                 run.result = "cancelado"
                 return run
+            if gate:
+                await gate()
             await loc.click()
             await page.wait_for_timeout(1500)
             await _shot(page, run, "despues")
@@ -261,7 +282,7 @@ async def drive(page, run: Run, llm, model: str, *, takeover: Ask, confirm: Ask,
             return run
         elif act == "ir":
             if not on_site(step.get("url", ""), site):
-                run.steps[-1] = step | {"error": "fuera del sitio"}
+                err(step, "fuera del sitio")
                 continue
             await page.goto(step["url"])
         elif act == "ayuda":
@@ -270,7 +291,7 @@ async def drive(page, run: Run, llm, model: str, *, takeover: Ask, confirm: Ask,
                 return run
         elif act == "listo":
             if write:
-                run.steps[-1] = step | {"error": "falta «enviar»"}
+                err(step, "falta «enviar»")
                 continue
             run.read = obs["text"]
             await _shot(page, run, "despues")
@@ -367,7 +388,8 @@ class LudusAPI:
         return r.json()
 
 
-async def process_queue(api: LudusAPI, llm, model: str, open_page, *, takeover: Ask, confirm: Ask, limit: int = 3) -> list[dict]:
+async def process_queue(api: LudusAPI, llm, model: str, open_page, *, takeover: Ask, confirm: Ask, limit: int = 3,
+                        gate=None, on_step=None) -> list[dict]:
     """Publica con el Computer los borradores aprobados de canales con `via: computer`."""
     if (await api.get("/status")).get("kill_switch"):
         return [{"resultado": "kill switch activo: no se hace nada"}]
@@ -392,7 +414,8 @@ async def process_queue(api: LudusAPI, llm, model: str, open_page, *, takeover: 
         page, close = await open_page(d["persona_id"], site, reply.get("url") or cfg.get("page_url") or site.home)
         try:
             run = await drive(page, Run(d["persona_id"], key, goal_for(kind, site, reply.get("url"), cfg.get("handle", "")),
-                                        kind, text, d["id"]), llm, model, takeover=takeover, confirm=confirm)
+                                        kind, text, d["id"]), llm, model, takeover=takeover, confirm=confirm,
+                        gate=gate, on_step=on_step)
         finally:
             await close()
         row = {"borrador": d["id"], "resultado": run.result, "url": run.final_url}
@@ -431,8 +454,17 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--ludus", default=os.environ.get("LUDUS_URL", "http://127.0.0.1:8000"))
     p.add_argument("--max", type=int, default=3)
     p.add_argument("--headless", action="store_true")
+    p = sub.add_parser("estacion", help="servir el Computer para verlo y manejarlo desde el panel")
+    p.add_argument("--puerto", type=int, default=8770)
+    p.add_argument("--host", default="127.0.0.1")
+    p.add_argument("--ludus", default=os.environ.get("LUDUS_URL", ""), help="URL del panel de Ludus (para la cola y el iframe)")
+    p.add_argument("--panel", action="append", default=[], help="otro origen que puede embeber la estación")
+    p.add_argument("--ventana", action="store_true", help="mostrar también la ventana de Chromium en esta máquina")
     sub.add_parser("sitios", help="ver la política de cada sitio")
     a = ap.parse_args(argv)
+    if a.cmd == "estacion":
+        from .estacion import serve
+        return serve(a)
     if a.cmd == "sitios":
         for k, s in SITES.items():
             print(f"{k:11} {s.policy:10} {s.note}")
