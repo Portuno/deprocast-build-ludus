@@ -1,0 +1,108 @@
+# La estación del Computer en un servidor, con túnel HTTPS
+
+La estación corre en una máquina siempre prendida y se publica con un **túnel de Cloudflare**:
+
+- no abre puertos;
+- el HTTPS lo pone Cloudflare;
+- el panel de Ludus en Vercel la muestra en la vista **Computer**.
+
+```
+Panel (Vercel) ──iframe──► https://computer.tu-dominio  ──túnel──►  estación (Docker) ──► Chromium
+                                                                        │
+                                          lo aprobado ◄── Ludus API ◄───┘
+```
+
+## Dónde ponerla
+
+| Opción | Qué implica |
+|---|---|
+| **Una máquina en tu casa** (PC vieja, mini PC, Raspberry Pi 4/5 de 64 bits) | **Recomendada.** LinkedIn ve una conexión doméstica, como la tuya de siempre: menos verificaciones de seguridad. |
+| **Un VPS** (Hetzner, DigitalOcean…) | Siempre disponible, pero LinkedIn suele pedir verificación al entrar desde un datacenter. La resolvés tomando el control. No usamos proxies para disimular la IP. |
+
+En ambos casos hace falta Docker (con Compose) y unos 2 GB de RAM libres para Chromium.
+
+## 1 · Crear el túnel (una vez)
+
+1. Tené un dominio en Cloudflare (el plan gratis alcanza).
+2. Entrá a Zero Trust → Networks → Tunnels → **Create a tunnel** → Cloudflared. Nombre: `ludus-computer`.
+3. Copiá el **token** del túnel: es el valor de `--token` en el comando que muestra.
+4. En **Public Hostname**, agregá:
+   - Subdomain: `computer`
+   - Domain: el tuyo
+   - Service: `HTTP` → `estacion:8770`
+
+¿Sin dominio todavía? Abajo está la prueba rápida con `trycloudflare.com`.
+
+## 2 · Levantar la estación
+
+En la máquina:
+
+```bash
+git clone https://github.com/Portuno/deprocast-build-ludus.git ludus && cd ludus
+```
+
+```bash
+cp deploy/estacion/.env.example deploy/estacion/.env && chmod 600 deploy/estacion/.env
+```
+
+Completá `deploy/estacion/.env`:
+
+- **`LUDUS_URL`:** tu Ludus en Vercel.
+- **`LUDUS_ADMIN_TOKEN`:** el mismo que en Vercel.
+- **`LUDUS_COMPUTER_PUBLIC_URL`:** `https://computer.tu-dominio.com`.
+- **`LUDUS_COMPUTER_TOKEN`:** generalo con `python3 -c 'import secrets; print(secrets.token_urlsafe(32))'`.
+- **`LUDUS_LLM_*`:** el mismo LLM de Ludus.
+- **`CLOUDFLARE_TUNNEL_TOKEN`:** el del paso 1.
+
+Después:
+
+```bash
+docker compose -f deploy/estacion/compose.yml up -d --build
+```
+
+```bash
+docker compose -f deploy/estacion/compose.yml logs -f
+```
+
+Tenés que ver «Estación lista» y el túnel conectado.
+
+## 3 · Conectar el panel
+
+1. En Vercel, agregá `LUDUS_COMPUTER_URL=https://computer.tu-dominio.com` (sin token) y hacé redeploy.
+2. Panel → **Computer**: tiene que decir «● Estación en línea».
+3. Completá la dirección con `#t=<tu LUDUS_COMPUTER_TOKEN>` y tocá **Conectar**. Queda guardada solo en ese navegador.
+4. Elegí LinkedIn, tocá **Abrir** e iniciá sesión escribiendo en la pantalla. La sesión queda en el volumen del servidor.
+
+## Prueba rápida sin dominio
+
+```bash
+docker compose -f deploy/estacion/compose.yml --profile rapido up -d --build estacion tunel-rapido
+```
+
+```bash
+docker compose -f deploy/estacion/compose.yml logs tunel-rapido | grep trycloudflare
+```
+
+Usá esa URL como `LUDUS_COMPUTER_PUBLIC_URL` y como `LUDUS_COMPUTER_URL`. Ojo: cambia cada vez que se reinicia el túnel, así que es solo para probar.
+
+## Mantenimiento
+
+- **Actualizar:**
+  ```bash
+  git pull && docker compose -f deploy/estacion/compose.yml up -d --build
+  ```
+- **Rotar el token:** cambiá `LUDUS_COMPUTER_TOKEN` en `.env`, ejecutá `docker compose … up -d` y volvé a conectar desde el panel.
+- **Cerrar todas las sesiones de navegador:**
+  ```bash
+  docker compose -f deploy/estacion/compose.yml down && docker volume rm ludus-computer_computer-data
+  ```
+  En el volumen están las cookies y las capturas: tratalo como si fueran contraseñas.
+- **Una capa más, opcional:** Cloudflare Access delante de `computer.tu-dominio.com` (login con tu correo). Con Access, el iframe del panel puede no cargar por las cookies de terceros: en ese caso usá «abrila en otra pestaña».
+
+## Qué protege a la estación
+
+- **Token obligatorio fuera de 127.0.0.1:** fijo, de 24 caracteres o más, y nunca impreso en los logs.
+- **WebSocket del mismo origen:** solo acepta la página de la propia estación (o `LUDUS_COMPUTER_PUBLIC_URL`). Los intentos con token incorrecto se frenan.
+- **Embebido restringido:** solo el panel de `LUDUS_URL` puede meterla en un iframe (`frame-ancestors`).
+- **Puertos cerrados:** la estación no publica ninguno; el único acceso es el túnel.
+- **Sin privilegios:** corre como usuario `pwuser` dentro del contenedor.

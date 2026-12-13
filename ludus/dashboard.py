@@ -476,9 +476,18 @@ function estacionURL(raw) {
   try { const u = new URL(raw); return /^https?:$/.test(u.protocol) && u.hash.includes("t=") ? u.href : null; } catch { return null; }
 }
 async function viewComputer(v) {
+  let st = state.status || {};
+  if (!("computer_url" in st)) { try { st = await api("/status"); } catch {} }
+  const server = st.computer_url || "";
   const saved = localStorage.getItem("ludus_estacion") || "";
-  const input = el("input", { type: "url", value: saved, placeholder: "http://127.0.0.1:8770/#t=…", style: { flex: "1", minWidth: "260px" } });
+  const input = el("input", { type: "url", value: saved || (server ? server + "/#t=" : ""), placeholder: "https://computer.tu-dominio/#t=…", style: { flex: "1", minWidth: "260px" } });
   const frameBox = el("div");
+  const online = el("span", { class: "faint" });
+  if (server) {
+    online.textContent = "Consultando la estación…";
+    fetch(server + "/salud", { mode: "cors" }).then(r => r.json()).then(j => { online.className = j.ok ? "ok" : "bad"; online.textContent = j.ok ? "● Estación en línea" : "Respuesta rara de la estación"; })
+      .catch(() => { online.className = "bad"; online.textContent = "○ La estación no responde"; });
+  }
   const show = () => {
     const url = estacionURL(input.value.trim());
     frameBox.replaceChildren();
@@ -491,12 +500,13 @@ async function viewComputer(v) {
         el("a", { href: url, target: "_blank", rel: "noopener", textContent: "abrila en otra pestaña" }), " (es la misma vista)."));
   };
   const cmd = `LUDUS_ADMIN_TOKEN=… LUDUS_LLM_BASE_URL=… LUDUS_LLM_API_KEY=… python -m ludus.computer estacion --ludus ${location.origin}`;
-  v.append(el("h2", { textContent: "Computer" }),
+  v.append(el("div", { class: "row" }, el("h2", { textContent: "Computer" }), online),
     el("p", { class: "lede", textContent: "El navegador de los personajes, en vivo. Mirás lo que hace el agente, respondés sus preguntas antes de cada envío y tomás el control cuando hace falta: login, 2FA, captcha o lo que quieras hacer vos." }),
     el("div", { class: "card", style: { marginBottom: "14px" } },
-      el("label", { class: "f", textContent: "1 · En tu máquina (o un servidor), arrancá la estación" }),
-      el("pre", { class: "code", textContent: cmd }),
-      el("label", { class: "f", textContent: "2 · Pegá la dirección que imprime (con su #t=…)" }),
+      server ? el("p", { class: "muted", textContent: `La estación vive en un servidor (${server}). Completá la dirección con tu LUDUS_COMPUTER_TOKEN después de #t= y conectá: queda guardado solo en este navegador.` }) : el("div", {},
+        el("label", { class: "f", textContent: "1 · En tu máquina, arrancá la estación (o montala en un servidor: deploy/estacion/README.md)" }),
+        el("pre", { class: "code", textContent: cmd })),
+      el("label", { class: "f", textContent: server ? "Dirección de la estación" : "2 · Pegá la dirección que imprime (con su #t=…)" }),
       el("div", { class: "row" }, input, el("button", { class: "primary", textContent: "Conectar", onclick: show }),
         el("button", { textContent: "Olvidar", onclick: () => { localStorage.removeItem("ludus_estacion"); input.value = ""; show(); } })),
       el("p", { class: "faint", textContent: "La estación corre donde está el navegador, no en Vercel. La contraseña que escribas en un login va directo a ese navegador y no se guarda en ningún lado: queda solo la sesión, en tu máquina." })),

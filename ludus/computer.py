@@ -460,6 +460,8 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--ludus", default=os.environ.get("LUDUS_URL", ""), help="URL del panel de Ludus (para la cola y el iframe)")
     p.add_argument("--panel", action="append", default=[], help="otro origen que puede embeber la estación")
     p.add_argument("--ventana", action="store_true", help="mostrar también la ventana de Chromium en esta máquina")
+    p.add_argument("--publica", default=os.environ.get("LUDUS_COMPUTER_PUBLIC_URL", ""),
+                   help="URL HTTPS pública de la estación (la del túnel)")
     sub.add_parser("sitios", help="ver la política de cada sitio")
     a = ap.parse_args(argv)
     if a.cmd == "estacion":

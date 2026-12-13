@@ -27,8 +27,8 @@ from collections import deque
 from typing import Any, Awaitable, Callable
 from urllib.parse import urlparse
 
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
-from fastapi.responses import HTMLResponse
+from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
+from fastapi.responses import HTMLResponse, JSONResponse
 
 from . import computer
 from .computer import ComputerError, Run
@@ -95,6 +95,7 @@ class Station:
         site = computer.check_policy(site_key, write=write)
         if url and not computer.on_site(url, site):
             raise ComputerError(f"esa URL no es de {site.label}")
+        await self._send({"t": "info", "texto": f"Abriendo {site.label} para {persona_id}…"})
         if self.ctx and (self.persona, self.site) != (persona_id, site_key):
             await self.close()
         if self.pw is None:
@@ -109,8 +110,14 @@ class Station:
             page = self.ctx.pages[0] if self.ctx.pages else await self.ctx.new_page()
         else:
             page = self.page
-        await page.goto(url or site.home)
-        await self._attach(page)
+        failure = None
+        try:
+            await page.goto(url or site.home, timeout=45_000)
+        except Exception as e:
+            failure = e
+        await self._attach(page)  # aunque falle la carga, que se vea la pantalla (y el error)
+        if failure:
+            raise ComputerError(f"{site.label} no cargó: {str(failure).splitlines()[0][:200]}")
         return page
 
     async def _attach(self, page) -> None:
@@ -139,11 +146,27 @@ class Station:
             asyncio.get_running_loop().create_task(self._send(self.last_frame))
 
         cdp.on("Page.screencastFrame", on_frame)
-        await cdp.send("Page.startScreencast", {"format": "jpeg", "quality": 60, "maxWidth": 1280, "maxHeight": 900})
+        try:
+            await cdp.send("Page.startScreencast", {"format": "jpeg", "quality": 60, "maxWidth": 1280, "maxHeight": 900})
+        except Exception:
+            # Algunas páginas (p. ej. las de error de Chromium) no aceptan screencast:
+            # caemos a una captura por segundo mientras esa página siga en pantalla.
+            asyncio.get_running_loop().create_task(self._poll(page))
         # Una página quieta no manda cuadros nuevos: enviamos uno ya.
-        self.last_frame = await page.screenshot(type="jpeg", quality=60)
-        await self._send(self.last_frame)
+        await self._snapshot(page)
         await self.broadcast_state()
+
+    async def _snapshot(self, page) -> None:
+        try:
+            self.last_frame = await page.screenshot(type="jpeg", quality=60)
+            await self._send(self.last_frame)
+        except Exception:
+            pass
+
+    async def _poll(self, page) -> None:
+        while self.page is page and not page.is_closed():
+            await self._snapshot(page)
+            await asyncio.sleep(1)
 
     async def close(self) -> None:
         if self.ctx:
@@ -329,11 +352,33 @@ class Station:
                 await self.human_input(m)
         except (ComputerError, KeyError, ValueError) as e:
             await self._send({"t": "error", "texto": str(e)})
+        except Exception as e:  # p. ej. el sitio no carga: se avisa sin tumbar la conexión
+            await self._send({"t": "error", "texto": f"{type(e).__name__}: {str(e).splitlines()[0][:300]}"})
 
 
 # ---------- servidor ----------
 
-def create_app(station: Station, token: str, panel_origins: list[str]):
+LOOPBACK = ("127.0.0.1", "localhost", "::1")
+
+
+def origin_of(url: str) -> str:
+    u = urlparse(url or "")
+    return f"{u.scheme}://{u.netloc}" if u.scheme in ("http", "https") and u.netloc else ""
+
+
+def resolve_token(host: str) -> tuple[str, bool]:
+    """Devuelve (token, generado). Fuera de esta máquina el token es obligatorio, fijo y largo:
+    si cambiara en cada reinicio, el panel perdería la estación; si fuera corto, se podría adivinar."""
+    tok = os.environ.get("LUDUS_COMPUTER_TOKEN", "")
+    if host in LOOPBACK:
+        return (tok, False) if tok else (secrets.token_urlsafe(18), True)
+    if len(tok) < 24:
+        raise SystemExit("Para escuchar fuera de 127.0.0.1 definí LUDUS_COMPUTER_TOKEN (24+ caracteres; "
+                         "por ejemplo: python -c 'import secrets; print(secrets.token_urlsafe(32))').")
+    return tok, False
+
+
+def create_app(station: Station, token: str, panel_origins: list[str], public_origin: str = ""):
     from contextlib import asynccontextmanager
 
     @asynccontextmanager
@@ -353,15 +398,19 @@ def create_app(station: Station, token: str, panel_origins: list[str]):
             "Referrer-Policy": "no-referrer", "Cache-Control": "no-store"})
 
     @app.get("/salud")
-    def health():
-        return {"ok": True, "estacion": "ludus"}
+    def health(request: Request):
+        # El panel consulta si la estación está en línea; no expone nada más.
+        origin = request.headers.get("origin", "")
+        headers = {"Access-Control-Allow-Origin": origin, "Vary": "Origin"} if origin in panel_origins else {}
+        return JSONResponse({"ok": True, "estacion": "ludus"}, headers=headers)
 
     @app.websocket("/ws")
     async def ws(socket: WebSocket):
         host = socket.headers.get("host", "")
         origin = socket.headers.get("origin", "")
-        if origin and urlparse(origin).netloc != host:
-            await socket.close(code=4403)  # solo desde la página de la propia estación
+        # Solo desde la página de la propia estación (directa o por el túnel).
+        if origin and urlparse(origin).netloc != host and origin != public_origin:
+            await socket.close(code=4403)
             return
         await socket.accept()
         try:
@@ -370,6 +419,7 @@ def create_app(station: Station, token: str, panel_origins: list[str]):
             await socket.close(code=4401)
             return
         if hello.get("t") != "hola" or not hmac.compare_digest(str(hello.get("token", "")), token):
+            await asyncio.sleep(1)  # frena a quien pruebe tokens
             await socket.close(code=4401)
             return
         await station.join(socket)
@@ -388,21 +438,25 @@ def create_app(station: Station, token: str, panel_origins: list[str]):
 
 def serve(args) -> None:
     import uvicorn
-    token = os.environ.get("LUDUS_COMPUTER_TOKEN") or secrets.token_urlsafe(18)
+    token, generated = resolve_token(args.host)
+    public = origin_of(args.publica)
     llm = model = None
     try:
         llm, model = computer._llm()
     except SystemExit:
         print("Aviso: sin LLM (LUDUS_LLM_BASE_URL/API_KEY). Podés abrir cuentas y tomar el control; el agente no.")
     api = computer.LudusAPI(args.ludus, os.environ.get("LUDUS_ADMIN_TOKEN", "")) if args.ludus else None
-    origins = [f"{urlparse(u).scheme}://{urlparse(u).netloc}" for u in [args.ludus, *args.panel] if u]
+    origins = [o for o in (origin_of(u) for u in [args.ludus, *args.panel]) if o]
     station = Station(llm, model or "", api, headless=not args.ventana)
-    app = create_app(station, token, origins)
-    if args.host not in ("127.0.0.1", "localhost", "::1"):
-        print("Ojo: la estación queda expuesta fuera de esta máquina. Ponela detrás de HTTPS.")
-    url = f"http://{'127.0.0.1' if args.host in ('0.0.0.0', '::') else args.host}:{args.puerto}/#t={token}"
-    print(f"\nEstación lista. Pegá esta dirección en el panel de Ludus (vista Computer):\n\n  {url}\n")
-    uvicorn.run(app, host=args.host, port=args.puerto, log_level="warning")
+    app = create_app(station, token, origins, public)
+    base = public or f"http://{'127.0.0.1' if args.host in ('0.0.0.0', '::') else args.host}:{args.puerto}"
+    if args.host not in LOOPBACK and not public.startswith("https://"):
+        print("Ojo: la estación escucha fuera de esta máquina sin URL pública HTTPS (--publica). Usá un túnel.")
+    # Un token elegido por vos no se imprime: los logs de un servidor no son lugar para secretos.
+    shown = f"{base}/#t={token}" if generated else f"{base}/#t=<tu LUDUS_COMPUTER_TOKEN>"
+    print(f"\nEstación lista. En el panel de Ludus (vista Computer), conectá:\n\n  {shown}\n", flush=True)
+    uvicorn.run(app, host=args.host, port=args.puerto, log_level="warning", proxy_headers=True,
+                forwarded_allow_ips="*" if public else "127.0.0.1")
 
 
 PAGE = r"""<!doctype html>
@@ -410,6 +464,7 @@ PAGE = r"""<!doctype html>
 <title>Ludus · Computer</title>
 <style>
   :root { color-scheme: dark; --bg:#14120f; --card:#1d1a16; --line:#332e26; --ink:#ece6da; --muted:#a39b8b; --gold:#c9a227; --ok:#5fb98a; --bad:#e0685c; --warn:#e2a23b }
+  [hidden] { display:none !important }
   * { box-sizing:border-box } body { margin:0; font:14px/1.5 system-ui,sans-serif; background:var(--bg); color:var(--ink) }
   .bar { display:flex; gap:8px; flex-wrap:wrap; align-items:center; padding:10px 12px; border-bottom:1px solid var(--line) }
   button, input, select { font:inherit; color:var(--ink); background:var(--card); border:1px solid var(--line); border-radius:8px; padding:6px 10px }
@@ -476,6 +531,7 @@ function connect() {
     if (m.t === "estado") return paint(m);
     if (m.t === "paso") line((m.error ? "✕ " : "→ ") + m.accion + (m.ref ? " [" + m.ref + "]" : "") + (m.url ? " " + m.url : "") + (m.motivo ? ": " + m.motivo : "") + (m.error ? " — " + m.error : ""), m.error ? "err" : "");
     if (m.t === "error") line("Error: " + m.texto, "err");
+    if (m.t === "info") line(m.texto);
     if (m.t === "resultado") { line("✓ " + m.texto); if (m.lectura) { $("#leido").hidden = false; $("#lectura").textContent = m.lectura; } if (m.cola) m.cola.forEach(r => line("  " + r.borrador + ": " + r.resultado)); }
   };
 }

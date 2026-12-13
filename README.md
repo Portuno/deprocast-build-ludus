@@ -162,6 +162,8 @@ Algunas redes no tienen API útil, como LinkedIn para personas. Para esos casos,
 
 Con `python -m ludus.computer estacion`, el navegador se ve en vivo en la vista **Computer** del panel. Desde ahí lo manejás: tomás el control, respondés «¿publico?» y le pasás la posta al agente.
 
+Para tenerla siempre disponible, en un servidor con túnel HTTPS: [deploy/estacion/README.md](deploy/estacion/README.md).
+
 Arquitectura, política y uso: [COMPUTER.md](COMPUTER.md). `POST /drafts/{id}/published` (o `ludus_marcar_publicado`) cierra un borrador publicado a mano o por el Computer.
 
 ## Plan

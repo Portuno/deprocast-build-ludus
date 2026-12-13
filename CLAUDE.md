@@ -34,6 +34,8 @@ No se usan navegadores antidetect, proxies para esquivar detección ni scraping 
 - Playwright es una dependencia opcional (`.[computer]`): nunca va en `requirements.txt` (Vercel).
 - La estación (`ludus/estacion.py`) exige token y mismo origen en el WebSocket, y `frame-ancestors` restringido.
   Mientras maneja el agente, la entrada humana se ignora. «Tomar» pausa al agente en `gate()`.
+  Fuera de 127.0.0.1 exige `LUDUS_COMPUTER_TOKEN` fijo (24+), que nunca se imprime. El despliegue vive en `deploy/estacion/`.
+  La versión de Playwright del `Dockerfile` tiene que coincidir con la de la imagen base.
 
 ## Personajes
 

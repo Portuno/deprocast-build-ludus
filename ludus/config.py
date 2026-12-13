@@ -27,6 +27,8 @@ class Settings:
     telegram_token: str
     telegram_chat_id: str
     telegram_webhook_secret: str
+    # Dirección pública de la estación del Computer (sin token), para el panel
+    computer_url: str = ""
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -57,4 +59,5 @@ def get_settings() -> Settings:
         telegram_token=e("LUDUS_TELEGRAM_TOKEN", ""),
         telegram_chat_id=e("LUDUS_TELEGRAM_CHAT_ID", ""),
         telegram_webhook_secret=e("LUDUS_TELEGRAM_WEBHOOK_SECRET", ""),
+        computer_url=e("LUDUS_COMPUTER_URL", "").rstrip("/"),
     )

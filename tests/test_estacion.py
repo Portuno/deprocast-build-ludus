@@ -148,3 +148,30 @@ def test_websocket_pide_token_y_mismo_origen():
         m = ws.receive_json()
         assert m["t"] == "estado" and m["control"] == "libre"
         assert "forocoches" not in {s["sitio"] for s in m["sitios"]}
+
+
+def test_token_obligatorio_fuera_de_esta_maquina(monkeypatch):
+    monkeypatch.delenv("LUDUS_COMPUTER_TOKEN", raising=False)
+    tok, generated = estacion.resolve_token("127.0.0.1")
+    assert generated and len(tok) >= 24
+    with pytest.raises(SystemExit, match="LUDUS_COMPUTER_TOKEN"):
+        estacion.resolve_token("0.0.0.0")
+    monkeypatch.setenv("LUDUS_COMPUTER_TOKEN", "corto")
+    with pytest.raises(SystemExit):
+        estacion.resolve_token("0.0.0.0")
+    monkeypatch.setenv("LUDUS_COMPUTER_TOKEN", "x" * 32)
+    assert estacion.resolve_token("0.0.0.0") == ("x" * 32, False)
+
+
+def test_detras_del_tunel_y_salud_para_el_panel():
+    app = estacion.create_app(estacion.Station(), "s" * 32, ["https://ludus.example"], "https://computer.example")
+    c = TestClient(app)
+    r = c.get("/salud", headers={"origin": "https://ludus.example"})
+    assert r.json()["ok"] and r.headers["access-control-allow-origin"] == "https://ludus.example"
+    assert "access-control-allow-origin" not in c.get("/salud", headers={"origin": "https://otro.example"}).headers
+    # el túnel puede reescribir el Host: se acepta el origen público declarado
+    with c.websocket_connect("/ws", headers={"origin": "https://computer.example", "host": "estacion:8770"}) as ws:
+        ws.send_text(json.dumps({"t": "hola", "token": "s" * 32}))
+        assert ws.receive_json()["t"] == "estado"
+    assert estacion.origin_of("https://computer.example/algo#t=1") == "https://computer.example"
+    assert estacion.origin_of("javascript:alert(1)") == ""

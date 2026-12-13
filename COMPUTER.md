@@ -122,6 +122,8 @@ Seguridad:
 
 Si tu navegador no deja embeber una dirección local, el panel ofrece abrirla en otra pestaña: es la misma vista.
 
+**En un servidor, siempre disponible:** Docker y un túnel HTTPS de Cloudflare, sin abrir puertos. Paso a paso en [deploy/estacion/README.md](deploy/estacion/README.md). En Vercel, `LUDUS_COMPUTER_URL` hace que el panel la encuentre y muestre si está en línea.
+
 ## Cómo se usa hoy (fase I del documento)
 
 En tu máquina:
@@ -158,4 +160,4 @@ En la ficha de Galturn (`tenants/*.json`), el canal de LinkedIn queda así:
 1. **Más acciones tipadas.** Like y conectar con una nota aprobada, cada una con su presupuesto diario.
 2. **Lectura como sensor.** Lo que lee el Computer entra como contexto de encargos («qué se está diciendo»), siempre citando la URL.
 3. **Sesiones en bóveda cifrada** cuando exista Postgres.
-4. **Estación en un servidor** con un túnel HTTPS, para no depender de que tu PC esté prendida.
+4. ~~Estación en un servidor~~: hecho. Docker + túnel de Cloudflare en [deploy/estacion/README.md](deploy/estacion/README.md).

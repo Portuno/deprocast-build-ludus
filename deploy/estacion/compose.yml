@@ -1,0 +1,45 @@
+# Estación del Computer + túnel HTTPS de Cloudflare. No abre ningún puerto en la máquina:
+# el túnel sale hacia Cloudflare y solo por ahí se llega a la estación.
+#
+#   cp deploy/estacion/.env.example deploy/estacion/.env   # y completalo
+#   docker compose -f deploy/estacion/compose.yml up -d --build
+#
+# Prueba rápida sin dominio ni cuenta (URL al azar de trycloudflare.com, cambia en cada arranque):
+#   docker compose -f deploy/estacion/compose.yml --profile rapido up -d --build estacion tunel-rapido
+#   docker compose -f deploy/estacion/compose.yml logs tunel-rapido | grep trycloudflare
+name: ludus-computer
+
+services:
+  estacion:
+    build:
+      context: ../..
+      dockerfile: deploy/estacion/Dockerfile
+    env_file: .env
+    environment:
+      LUDUS_URL: ${LUDUS_URL:?definí LUDUS_URL en .env}
+      LUDUS_COMPUTER_PUBLIC_URL: ${LUDUS_COMPUTER_PUBLIC_URL:-}
+    volumes:
+      - computer-data:/data        # sesiones del navegador y capturas: tratalas como contraseñas
+    shm_size: "1gb"                # Chromium necesita memoria compartida
+    restart: unless-stopped
+
+  tunel:
+    image: cloudflare/cloudflared:latest
+    command: ["tunnel", "--no-autoupdate", "run"]
+    environment:
+      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:-}
+    depends_on:
+      estacion:
+        condition: service_healthy
+    restart: unless-stopped
+
+  tunel-rapido:
+    image: cloudflare/cloudflared:latest
+    command: ["tunnel", "--no-autoupdate", "--url", "http://estacion:8770"]
+    depends_on:
+      estacion:
+        condition: service_healthy
+    profiles: ["rapido"]
+
+volumes:
+  computer-data:
