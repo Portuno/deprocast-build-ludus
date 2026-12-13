@@ -143,7 +143,7 @@ def create_app(store: Store | None = None, llm: LLM | None = None, s: Settings |
     @app.get("/personas/{pid}/memoria", dependencies=[Depends(admin)])
     async def persona_memory(pid: str):
         p = store.get_persona(pid) or _404()
-        return await memoria.poll(store, p)  # si estaba «pensando», pregunta si ya contestó
+        return await memoria.view(store, p)  # si estaba «pensando», pregunta si ya contestó; y sus recuerdos
 
     @app.post("/personas/{pid}/memoria/probar", dependencies=[Depends(admin)])
     async def probe_memory(pid: str):

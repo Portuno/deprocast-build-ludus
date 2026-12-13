@@ -141,6 +141,7 @@ def save(store: Store, pid: str, **kw) -> dict:
 
 
 PERMISOS = ["leer", "cargar", "mensaje"]
+RECUERDOS_MAX = 25  # los más nuevos que se le pasan al escribir
 
 
 def steps(p: Persona) -> list[str]:
@@ -148,7 +149,7 @@ def steps(p: Persona) -> list[str]:
     return [
         f"En tu Deprocast (dueño), «Usuarios»: invitá una cuenta para {p.name}. Es su casa: su memoria, su corpus y su Mastropiero.",
         "Ponele su tope diario de tokens (lo que puede gastar su memoria por día). Empezá bajo, por ejemplo 50.000.",
-        f"Entrá como {p.name} → «Apps conectadas» → nueva app «Ludus» con permisos leer, cargar y mensaje. Copiá el token dpc_… (se muestra una vez).",
+        f"Entrá como {p.name} → «Apps conectadas» → nueva app «Ludus» con permisos leer, cargar, mensaje y memoria (memoria: lee su perfil sin gastar tokens). Copiá el token dpc_… (se muestra una vez).",
         f'En Vercel (Sensitive): LUDUS_SECRET_{ref.upper()} = {{"base": "https://<tu-servidor>/u/<id-de-la-cuenta>", "token": "dpc_…"}}',
         f"En su ficha: \"deprocast_ref\": \"{ref}\". Después «Probar» y «Sincronizar».",
     ]
@@ -163,10 +164,14 @@ async def probe(store: Store, p: Persona) -> dict:
         yo = await Deprocast(creds).yo()
     except Exception as e:
         return {"ok": False, "error": vault.redact(f"{type(e).__name__}: {str(e)[:200]}")}
-    faltan = [x for x in PERMISOS if x not in (yo.get("permisos") or [])]
-    store.audit("operador", "memoria_probada", p.id, {"ok": not faltan, "faltan": faltan})
-    return {"ok": not faltan, "app": yo.get("app"), "permisos": yo.get("permisos"),
-            **({"error": f"a la app le faltan permisos: {', '.join(faltan)}"} if faltan else {})}
+    permisos = yo.get("permisos") or []
+    faltan = [x for x in PERMISOS if x not in permisos]
+    directa = "memoria" in permisos
+    store.audit("operador", "memoria_probada", p.id, {"ok": not faltan, "faltan": faltan, "directa": directa})
+    return {"ok": not faltan, "app": yo.get("app"), "permisos": permisos, "memoria_directa": directa,
+            **({"error": f"a la app le faltan permisos: {', '.join(faltan)}"} if faltan else {}),
+            **({} if directa else {"aviso": "sin el permiso «memoria» no lee sus recuerdos directo: "
+                                             "solo el perfil que devuelve «Sincronizar» (que gasta tokens)"})}
 
 
 def status(store: Store, p: Persona) -> dict:
@@ -268,12 +273,42 @@ def _absorb(store: Store, p: Persona, r: dict) -> dict:
     return status(store, p)
 
 
+async def recall(p: Persona) -> list[dict] | None:
+    """Sus recuerdos vigentes, directo de su memoria en Deprocast (permiso «memoria», sin gastar tokens).
+
+    None si no se puede (sin cuenta, sin el permiso o sin red): entonces queda solo el perfil de «Sincronizar».
+    No se audita como error: no tener el permiso es una forma válida de conectarla.
+    """
+    creds = creds_for(p)
+    if not creds:
+        return None
+    try:
+        rows = await Deprocast(creds).mcp("leer_memoria", {})
+    except Exception:
+        return None
+    if not isinstance(rows, list):
+        return None
+    return [{"tipo": r.get("tipo") or "", "horizonte": r.get("horizonte") or "", "fecha": r.get("fecha") or "",
+             "texto": str(r.get("texto") or "")[:400]} for r in rows if isinstance(r, dict) and r.get("texto")]
+
+
+async def view(store: Store, p: Persona) -> dict:
+    """Lo que muestra el panel: el estado (siguiendo un «pensando») y sus recuerdos, si los puede leer."""
+    out = await poll(store, p)
+    out["recuerdos"] = await recall(p)
+    return out
+
+
 async def context(store: Store, p: Persona, idea: str) -> str:
     """Lo que el personaje recuerda para escribir sobre `idea`. Vacío si no hay memoria."""
     st = load(store, p.id)
     parts = []
     if st.get("texto"):
         parts.append("Tu perfil vivo:\n" + st["texto"])
+    recuerdos = await recall(p)
+    if recuerdos:
+        parts.append("Lo que anota tu memoria (lo más nuevo primero):\n" + "\n".join(
+            f"- ({r['tipo']}) {r['texto']}" for r in recuerdos[:RECUERDOS_MAX]))
     creds = creds_for(p)
     if creds and idea.strip():
         hits = await _safe(store, p, "búsqueda", Deprocast(creds).mcp("buscar_corpus", {"consulta": idea[:300], "limite": 4}))

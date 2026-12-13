@@ -21,7 +21,7 @@ DISCLOSED = ChannelConfig(enabled=True, profile_disclosed=True, daily_limit=5)
 class FakeDeprocast:
     """Lo mínimo de la puerta de apps de deprocastweb (src/servidor-app.ts, atenderApp y /mcp)."""
 
-    def __init__(self, permisos=("leer", "cargar", "mensaje"), pensar=False, caido=False):
+    def __init__(self, permisos=("leer", "cargar", "mensaje", "memoria"), pensar=False, caido=False):
         self.calls: list[httpx.Request] = []
         self.cargas: list[dict] = []
         self.permisos = list(permisos)
@@ -50,7 +50,15 @@ class FakeDeprocast:
             return httpx.Response(200, json={"pensando": False, "respuesta": PERFIL, "hechas": [], "error": None, "ultimo": 45})
         if path == "/mcp":
             body = json.loads(req.content)
-            assert body["method"] == "tools/call" and body["params"]["name"] == "buscar_corpus"
+            name = body["params"]["name"]
+            assert body["method"] == "tools/call"
+            if name == "leer_memoria":  # src/mcp.ts: solo con el permiso «memoria»
+                if "memoria" not in self.permisos:
+                    return httpx.Response(200, json={"jsonrpc": "2.0", "id": 1, "error": {"code": -32602, "message": "No existe la herramienta leer_memoria"}})
+                rec = [{"id": 9, "fecha": "2026-12-13", "tipo": "preferencia", "horizonte": None, "texto": "Prefiere frases cortas y humor seco"}]
+                return httpx.Response(200, json={"jsonrpc": "2.0", "id": 1,
+                                                 "result": {"content": [{"type": "text", "text": json.dumps(rec)}], "isError": False}})
+            assert name == "buscar_corpus"
             hits = [{"id": 3, "titulo": "Lección · rechazó · linkedin", "extracto": "Por qué: demasiado solemne"}]
             return httpx.Response(200, json={"jsonrpc": "2.0", "id": 1,
                                              "result": {"content": [{"type": "text", "text": json.dumps(hits)}], "isError": False}})
@@ -130,6 +138,7 @@ def test_sincronizar_y_escribir_con_memoria(tmp_path, monkeypatch):
     c.post("/events", json=EVENT)
     w = llm.systems["write"]
     assert "A mi editor no le gusta lo solemne" in w and "demasiado solemne" in w  # perfil + corpus
+    assert "(preferencia) Prefiere frases cortas y humor seco" in w  # recuerdos directos (permiso «memoria»)
     assert "NO es fuente de hechos" in w
     assert "Tu memoria" not in llm.systems["brief"]  # los hechos siguen saliendo solo de las fuentes
     assert any(e["action"] == "memoria_usada" for e in store.audit_log(50))
@@ -171,3 +180,23 @@ def test_mcp_memoria(tmp_path, monkeypatch):
 def test_redact_token_de_deprocast():
     from ludus import vault
     assert vault.redact("fallo con Bearer dpc_abc-123 en /x") == "fallo con Bearer dpc_*** en /x"
+
+
+def test_sin_permiso_memoria_sigue_con_el_perfil_y_avisa(tmp_path, monkeypatch):
+    llm = SpyLLM()
+    c, store = make(tmp_path, monkeypatch, FakeDeprocast(permisos=["leer", "cargar", "mensaje"]), llm=llm)
+    r = c.post("/personas/galturn/memoria/probar").json()
+    assert r["ok"] is True and r["memoria_directa"] is False and "memoria" in r["aviso"]
+    c.post("/personas/galturn/memoria/sincronizar")
+    m = c.get("/personas/galturn/memoria").json()
+    assert m["recuerdos"] is None and m["perfil"] == PERFIL
+    c.post("/events", json=EVENT)
+    assert "Lo que anota tu memoria" not in llm.systems["write"] and "Tu perfil vivo" in llm.systems["write"]
+    assert not any(e["action"] == "memoria_error" for e in store.audit_log(100))  # no es un error
+
+
+def test_recuerdos_en_el_panel(tmp_path, monkeypatch):
+    c, _ = make(tmp_path, monkeypatch, FakeDeprocast())
+    m = c.get("/personas/galturn/memoria").json()
+    assert m["recuerdos"] == [{"tipo": "preferencia", "horizonte": "", "fecha": "2026-12-13", "texto": "Prefiere frases cortas y humor seco"}]
+    assert c.post("/personas/galturn/memoria/probar").json()["memoria_directa"] is True

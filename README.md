@@ -170,7 +170,7 @@ Arquitectura, política y uso: [COMPUTER.md](COMPUTER.md). `POST /drafts/{id}/pu
 
 ## Memoria
 
-Cada personaje tiene su propia cuenta en Deprocast, con su tope diario de tokens. Ahí entran sus publicaciones y cada decisión de su editor (aprobar, editar, rechazar, con el motivo). Su Mastropiero arma con eso un perfil vivo que el personaje lee antes de escribir, junto con lo que su corpus tiene sobre la idea. Orienta su voz y sus temas, pero nunca es fuente de hechos. Si Deprocast no contesta, Ludus escribe sin memoria. Pasos y diagrama: [MEMORIA.md](MEMORIA.md).
+Cada personaje tiene su propia cuenta en Deprocast, con su tope diario de tokens. Ahí entran sus publicaciones y cada decisión de su editor (aprobar, editar, rechazar, con el motivo). Su Mastropiero arma con eso un perfil vivo que el personaje lee antes de escribir, junto con sus recuerdos más nuevos (con el permiso `memoria` de su app, sin gastar tokens) y lo que su corpus tiene sobre la idea. Orienta su voz y sus temas, pero nunca es fuente de hechos. Si Deprocast no contesta, Ludus escribe sin memoria. Pasos y diagrama: [MEMORIA.md](MEMORIA.md).
 
 ## Plan
 

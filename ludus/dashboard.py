@@ -261,7 +261,8 @@ async function tabMemoria(b, p) {
   const probar = el("button", { textContent: "Probar cuenta", disabled: !m.conectada, onclick: async () => {
     res.className = "faint"; res.textContent = "Probando…";
     try { const r = await api(`/personas/${p.id}/memoria/probar`, { method: "POST" });
-          res.className = r.ok ? "ok" : "bad"; res.textContent = r.ok ? `Conectada: app «${r.app}» con ${r.permisos.join(", ")}` : r.error; }
+          res.className = r.ok ? (r.aviso ? "warn" : "ok") : "bad";
+          res.textContent = r.ok ? `Conectada: app «${r.app}» con ${r.permisos.join(", ")}` + (r.aviso ? ". Ojo: " + r.aviso : "") : r.error; }
     catch (e) { res.className = "bad"; res.textContent = e.message; } } });
   const sinc = el("button", { class: "primary", textContent: m.pensando ? "Pensando…" : "Sincronizar perfil", disabled: !m.conectada || m.pensando, onclick: async () => {
     sinc.disabled = true; res.className = "faint"; res.textContent = "Su Mastropiero está leyendo las lecciones nuevas (puede tardar hasta un minuto y medio)…";
@@ -284,6 +285,14 @@ async function tabMemoria(b, p) {
     m.perfil ? el("p", { style: { whiteSpace: "pre-wrap" }, textContent: m.perfil })
              : el("p", { class: "muted", textContent: m.conectada ? "Todavía no hay perfil: decidí sobre algunos borradores y tocá «Sincronizar perfil»." : "Aparece cuando conectes su cuenta." }),
     el("p", { class: "faint", textContent: "Es una copia de trabajo: el original vive en su Deprocast, así que sobrevive a cualquier reinicio de Ludus." })));
+  if (m.conectada) b.append(el("div", { class: "card", style: { marginTop: "14px" } },
+    el("h3", { textContent: "Lo que anota su memoria" }),
+    m.recuerdos === null
+      ? el("p", { class: "muted", textContent: "Para leerla directo y sin gastar tokens, sumale el permiso «memoria» a su app «Ludus» en Deprocast (Apps conectadas)." })
+      : m.recuerdos.length
+        ? el("ul", {}, m.recuerdos.slice(0, 40).map(r => el("li", {}, el("span", { class: "faint", textContent: `${r.tipo}${r.horizonte ? " · " + r.horizonte : ""} · ${r.fecha} — ` }), el("span", { textContent: r.texto }))))
+        : el("p", { class: "muted", textContent: "Todavía no anotó nada: se llena con lo que su Mastropiero va aprendiendo de lo que publica y de tus decisiones." }),
+    el("p", { class: "faint", textContent: "Lee los más nuevos antes de escribir. Orientan su voz; nunca son fuente de hechos." })));
   if (!m.conectada) b.append(el("div", { class: "card", style: { marginTop: "14px" } },
     el("h3", { textContent: "Cómo armarle su cuenta" }), el("ol", {}, m.pasos.map(x => el("li", { class: "muted", textContent: x })))));
 }

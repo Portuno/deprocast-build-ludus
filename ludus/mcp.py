@@ -23,7 +23,7 @@ from .llm import BudgetedLLM, FakeLLM
 from .models import Channel, Decision, DecisionKind, Event, ManualPublication, Mode, MODE_STRICTNESS, Persona
 
 PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
-SERVER_INFO = {"name": "ludus", "title": "Ludus · personajes de Deprocast", "version": "0.6.0"}
+SERVER_INFO = {"name": "ludus", "title": "Ludus · personajes de Deprocast", "version": "0.6.1"}
 INSTRUCTIONS = (
     "Ludus es el edificio de Deprocast donde viven personajes de ficción declarados. "
     "Empieza con ludus_listar_personajes y ludus_ver_personaje. Para que un personaje escriba, "
@@ -179,7 +179,7 @@ def build_tools(store: Store, llm: BudgetedLLM, s: Settings, notify=None) -> dic
         p = persona_or_fail(a["persona_id"])
         if a.get("probar"):
             return await memoria.probe(store, p)
-        return await memoria.poll(store, p)
+        return await memoria.view(store, p)
 
     async def sincronizar_memoria(a):
         p = persona_or_fail(a["persona_id"])
@@ -256,6 +256,7 @@ def build_tools(store: Store, llm: BudgetedLLM, s: Settings, notify=None) -> dic
              marcar_publicado),
         Tool("ludus_memoria", "Memoria del personaje",
              "Su perfil vivo (lo que aprendió de su editor y de lo que publicó), que vive en su cuenta de Deprocast, "
+             "sus recuerdos vigentes (si su app tiene el permiso «memoria»; si no, recuerdos=null) "
              "y el estado de esa conexión con los pasos para armarla. Con probar=true comprueba la cuenta sin gastar tokens.",
              _obj(pid | {"probar": {"type": "boolean"}}, ["persona_id"]), memoria_, True),
         Tool("ludus_sincronizar_memoria", "Sincronizar memoria",
