@@ -23,7 +23,9 @@ def effective_mode(store: Store, persona: Persona, channel: Channel, cfg: Channe
     floor = CHANNEL_FLOOR.get(channel)
     # Un perfil que todavía no declara ser personaje de ficción no publica.
     disclosure_floor = None if cfg.profile_disclosed else Mode.SHADOW
-    return strictest(persona.mode, cfg.mode, floor, disclosure_floor)
+    # Lo que publica el Computer (navegador) siempre lo aprueba una persona.
+    computer_floor = Mode.SUPERVISED if cfg.via == "computer" else None
+    return strictest(persona.mode, cfg.mode, floor, disclosure_floor, computer_floor)
 
 
 def decide(mode: Mode, verdict: Verdict, min_score: float) -> str:

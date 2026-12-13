@@ -82,6 +82,14 @@ def pendientes(store: Store, s: Settings, llm_real: bool) -> list[dict]:
             elif st == "lista":
                 out.append(_item("vos", 5, f"{p.name} · {con.label}: probar la conexión",
                                  "Botón «Probar» en la matriz; no publica nada.", **base))
+            elif st == "por_computer":
+                site = connections.computer.CHANNEL_SITE.get(connections.Channel(ch), ch)
+                out.append(_item("vos", 4, f"{p.name} · {con.label}: sesión del Computer",
+                                 f"Una vez, en tu máquina: python -m ludus.computer login {p.id} {site}. "
+                                 "Después, para publicar lo aprobado: python -m ludus.computer cola.", **base))
+            elif st == "computer_no":
+                out.append(_item("vos", 3, f"{p.name} · {con.label}: el Computer no actúa en esta red",
+                                 "Cambiar `via` a \"api\" en su ficha: esta red tiene API o prohíbe automatizar.", **base))
             elif st == "sin_driver" and cell["enabled"]:
                 out.append(_item("ludus", 6, f"{p.name} · {con.label}: sin driver todavía",
                                  con.next_step or "Sus borradores aprobados quedan para publicar a mano.", **base))

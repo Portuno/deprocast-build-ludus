@@ -9,7 +9,7 @@ from .db import (APPROVED_MANUAL, FAILED, PENDING, PUBLISHED, REJECTED, RETRACTE
                  Store, iso, now)
 from .drivers import REGISTRY
 from .llm import BudgetedLLM, BudgetExceeded
-from .models import Channel, Decision, DecisionKind, Event, Mode, ReplyTarget
+from .models import Channel, Decision, DecisionKind, Event, ManualPublication, Mode, ReplyTarget
 
 Notify = Callable[[dict], Awaitable[None]]
 
@@ -110,10 +110,10 @@ async def publish_draft(did: str, store: Store, actor: str, public_url: str = ""
     if not v.passed:
         raise LudusError(f"no pasa las reglas: {v.violations}")
 
-    driver = REGISTRY.get(channel)
+    driver = None if cfg.via == "computer" else REGISTRY.get(channel)
     if driver is None:
         store.update_draft(did, status=APPROVED_MANUAL, published_at=iso(now()), decided_by=actor)
-        store.audit(actor, "ready_manual", did, {"canal": channel.value})
+        store.audit(actor, "ready_manual", did, {"canal": channel.value, "via": cfg.via})
         return store.get_draft(did)
     try:
         ids = await driver.publish(d["body"], vault.resolve(cfg.credential_ref), reply_to,
@@ -166,4 +166,20 @@ async def retract(did: str, store: Store, actor: str) -> dict:
     await REGISTRY[channel].retract(d["external_ids"], vault.resolve(persona.channels[channel].credential_ref))
     store.update_draft(did, status=RETRACTED)
     store.audit(actor, "retracted", did, {"ids": d["external_ids"]})
+    return store.get_draft(did)
+
+
+def mark_published(did: str, pub: ManualPublication, store: Store) -> dict:
+    """Cierra un borrador `ready_manual`: ya salió, publicado a mano o por el Computer."""
+    d = store.get_draft(did)
+    if not d:
+        raise LudusError("borrador inexistente")
+    if d["status"] != APPROVED_MANUAL:
+        raise LudusError(f"solo se marca como publicado un borrador listo para publicar a mano (está en {d['status']})")
+    if store.killed():
+        raise LudusError("kill switch activo")
+    ids = [pub.url] if pub.url else []
+    store.update_draft(did, status=PUBLISHED, external_ids=ids, published_at=iso(now()), decided_by=pub.actor)
+    store.audit(pub.actor, "published", did, {"canal": d["channel"], "via": pub.via, "url": pub.url,
+                                              "evidencia": pub.evidencia, "pasos": pub.pasos})
     return store.get_draft(did)

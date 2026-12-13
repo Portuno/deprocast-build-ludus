@@ -24,6 +24,15 @@ Para sumar una red:
 
 No se usan navegadores antidetect, proxies para esquivar detección ni scraping de sesiones.
 
+## El Computer (`ludus/computer.py`)
+
+- Solo actúa en sitios de `SITES` cuya política lo permita. Un sitio nuevo entra con su política y la nota de por qué.
+- El modelo elige dónde hacer clic. El texto es siempre el del borrador aprobado y siempre se confirma antes de enviar.
+- Nunca guarda contraseñas ni resuelve captchas: login, 2FA y captcha los resuelve una persona (takeover).
+- `via: computer` nunca pasa de SUPERVISED (`governance.effective_mode`).
+- A Ludus solo van hashes de las capturas. Las imágenes quedan en la máquina.
+- Playwright es una dependencia opcional (`.[computer]`): nunca va en `requirements.txt` (Vercel).
+
 ## Personajes
 
 - La ficha permanente vive en `tenants/*.json`. Si cambias `tenants/galturn.example.json`, ejecuta `python scripts/regenerar_seed.py`.

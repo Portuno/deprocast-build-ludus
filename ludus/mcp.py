@@ -16,14 +16,14 @@ import os
 from dataclasses import dataclass
 from typing import Any, Awaitable, Callable
 
-from . import connections, governance, personas, pipeline, plan
+from . import computer, connections, governance, personas, pipeline, plan
 from .config import Settings
 from .db import PENDING, SHADOWED, Store
 from .llm import BudgetedLLM, FakeLLM
-from .models import Channel, Decision, DecisionKind, Event, Mode, MODE_STRICTNESS, Persona
+from .models import Channel, Decision, DecisionKind, Event, ManualPublication, Mode, MODE_STRICTNESS, Persona
 
 PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
-SERVER_INFO = {"name": "ludus", "title": "Ludus · personajes de Deprocast", "version": "0.4.0"}
+SERVER_INFO = {"name": "ludus", "title": "Ludus · personajes de Deprocast", "version": "0.5.0"}
 INSTRUCTIONS = (
     "Ludus es el edificio de Deprocast donde viven personajes de ficción declarados. "
     "Empieza con ludus_listar_personajes y ludus_ver_personaje. Para que un personaje escriba, "
@@ -51,6 +51,8 @@ COVERAGE: dict[str, str] = {
     "GET /reviews/pending": "ludus_listar_borradores",
     "POST /reviews/{did}/decision": "ludus_decidir",
     "POST /drafts/{did}/retract": "ludus_retirar",
+    "POST /drafts/{did}/published": "ludus_marcar_publicado",
+    "GET /computer": "ludus_conexiones",
     "POST /killswitch": "ludus_kill_switch",
     "GET /audit": "ludus_auditoria",
 }
@@ -132,6 +134,8 @@ def build_tools(store: Store, llm: BudgetedLLM, s: Settings, notify=None) -> dic
             return connections.persona_status(persona_or_fail(a["persona_id"]))
         if a.get("vista") == "matriz":
             return connections.matrix(store.list_personas())
+        if a.get("vista") == "computer":
+            return computer.describe()
         return connections.describe()
 
     async def plan_(_):
@@ -162,6 +166,11 @@ def build_tools(store: Store, llm: BudgetedLLM, s: Settings, notify=None) -> dic
         dec = Decision(decision=kind, body=a.get("cuerpo"), feedback=a.get("motivo", ""),
                        actor=f"mcp:{a.get('agente', 'anonimo')}")
         return await pipeline.apply_decision(d["id"], dec, store, s.public_url)
+
+    async def marcar_publicado(a):
+        pub = ManualPublication(url=a.get("url", ""), via=a.get("via", "manual"), evidencia=a.get("evidencia") or {},
+                                pasos=int(a.get("pasos", 0)), actor=f"mcp:{a.get('agente', 'anonimo')}")
+        return pipeline.mark_published(a["borrador_id"], pub, store)
 
     async def retirar(a):
         return await pipeline.retract(a["borrador_id"], store, actor="mcp")
@@ -196,8 +205,9 @@ def build_tools(store: Store, llm: BudgetedLLM, s: Settings, notify=None) -> dic
              _obj(pid | {"limite": {"type": "integer"}}, ["persona_id"]), diario, True),
         Tool("ludus_conexiones", "Conexiones",
              "Sin persona_id: las redes que soporta Ludus, con pasos para conectarlas. Con persona_id: el estado de "
-             "sus puertas y la variable de entorno de cada credencial. Con vista=matriz: personajes × redes.",
-             _obj(pid | {"vista": {"type": "string", "enum": ["redes", "matriz"]}}), conexiones, True),
+             "sus puertas y la variable de entorno de cada credencial. Con vista=matriz: personajes × redes. "
+             "Con vista=computer: qué sitios puede usar el Computer (navegador) y con qué política.",
+             _obj(pid | {"vista": {"type": "string", "enum": ["redes", "matriz", "computer"]}}), conexiones, True),
         Tool("ludus_plan", "Plan de Ludus", "Las seis fases y la lista viva de lo que falta, y a quién le toca.",
              _obj({}), plan_, True),
         Tool("ludus_probar_conexion", "Probar conexión", "Comprueba la credencial de un canal sin publicar nada.",
@@ -220,6 +230,12 @@ def build_tools(store: Store, llm: BudgetedLLM, s: Settings, notify=None) -> dic
              _obj({"borrador_id": STR, "decision": {"type": "string", "enum": ["approve", "edit", "reject"]},
                    "cuerpo": {"type": "array", "items": STR}, "motivo": STR, "agente": STR}, ["borrador_id", "decision"]),
              decidir),
+        Tool("ludus_marcar_publicado", "Marcar como publicado",
+             "Cierra un borrador listo para publicar a mano: ya salió (a mano o por el Computer). Guarda URL y "
+             "hashes de evidencia en la auditoría.",
+             _obj({"borrador_id": STR, "url": STR, "via": {"type": "string", "enum": ["manual", "computer"]},
+                   "evidencia": {"type": "object"}, "pasos": {"type": "integer"}, "agente": STR}, ["borrador_id"]),
+             marcar_publicado),
         Tool("ludus_retirar", "Retirar publicación", "Borra de la red una publicación hecha por un driver.",
              _obj({"borrador_id": STR}, ["borrador_id"]), retirar),
         Tool("ludus_kill_switch", "Kill switch", "Detiene toda generación y publicación. Solo se desactiva desde el panel.",

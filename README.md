@@ -112,7 +112,7 @@ Cada personaje se describe en su ficha (`tenants/*.json`) con estos campos: `epi
 
 ## MCP: Ludus para otros agentes
 
-Ludus es un servidor MCP (transporte Streamable HTTP) en `POST /mcp`. Tiene 16 herramientas: `ludus_estado`, `ludus_plan`, `ludus_listar_personajes`, `ludus_ver_personaje`, `ludus_guardar_personaje`, `ludus_sincronizar_personajes`, `ludus_cambiar_modo`, `ludus_diario`, `ludus_conexiones`, `ludus_probar_conexion`, `ludus_encargar`, `ludus_listar_borradores`, `ludus_decidir`, `ludus_retirar`, `ludus_kill_switch` y `ludus_auditoria`.
+Ludus es un servidor MCP (transporte Streamable HTTP) en `POST /mcp`. Tiene 17 herramientas: `ludus_estado`, `ludus_plan`, `ludus_listar_personajes`, `ludus_ver_personaje`, `ludus_guardar_personaje`, `ludus_sincronizar_personajes`, `ludus_cambiar_modo`, `ludus_diario`, `ludus_conexiones`, `ludus_probar_conexion`, `ludus_encargar`, `ludus_listar_borradores`, `ludus_decidir`, `ludus_marcar_publicado`, `ludus_retirar`, `ludus_kill_switch` y `ludus_auditoria`.
 
 ```bash
 claude mcp add --transport http ludus https://TU-DOMINIO/mcp --header "Authorization: Bearer TU_TOKEN"
@@ -149,6 +149,18 @@ Lo mismo está por MCP con `ludus_conexiones` (`vista: "matriz"`).
 | TikTok, YouTube, Reels | planificadas | necesitan antes el render de vídeo |
 
 Foros sin API (como Forocoches) quedan fuera: prohíben bots y no se usan navegadores automatizados ni antidetect. Los errores nunca muestran el token, tampoco los que van en la URL (Telegram, Discord).
+
+## El Computer (sin API)
+
+Algunas redes no tienen API útil, como LinkedIn para personas. Para esos casos, una red puede ir con `"via": "computer"`: lo aprobado lo publica un navegador real en tu máquina, con tu sesión, como el Computer de Grok.
+
+- Nunca guarda contraseñas: iniciás sesión vos, una vez.
+- Te pregunta antes de cada envío.
+- Te pasa el control ante un login, 2FA o captcha.
+- Deja capturas con su hash en la auditoría.
+- Solo actúa donde su política por sitio lo permite.
+
+Arquitectura, política y uso: [COMPUTER.md](COMPUTER.md). `POST /drafts/{id}/published` (o `ludus_marcar_publicado`) cierra un borrador publicado a mano o por el Computer.
 
 ## Plan
 

@@ -378,6 +378,7 @@ async function viewBorradores(v) {
 
 /* ---------- Conexiones (centro de mando) ---------- */
 const CELL = { lista: ["●", "ok", "Lista"], falta_bio: ["◐", "warn", "Falta bio"], falta_credencial: ["○", "bad", "Falta llave"],
+  por_computer: ["◆", "ok", "Computer"], computer_no: ["✕", "bad", "No permitido"],
   sin_driver: ["·", "faint", "Sin driver"], apagada: ["–", "faint", "Apagada"], sin_puerta: ["□", "faint", "No está"] };
 async function viewConexiones(v) {
   let m, cs; try { [m, cs] = await Promise.all([api("/connections/matrix"), api("/connections")]); } catch (e) { return v.append(fail(e)); }
@@ -389,12 +390,21 @@ async function viewConexiones(v) {
     detail.style.display = "";
     detail.replaceChildren(...[
       el("div", { class: "row" }, el("h3", { textContent: `${p.nombre} · ${con.label}` }), el("span", { class: CELL[g.state][1], textContent: g.state_label })),
-      el("label", { class: "f", textContent: "Variable de entorno en Vercel (marcala como Sensitive)" }),
-      el("pre", { class: "code", textContent: g.env_var }),
-      el("label", { class: "f", textContent: "Valor: un JSON con esta forma" }),
-      el("pre", { class: "code", textContent: JSON.stringify(con.secret_example) }),
-      el("label", { class: "f", textContent: "Pasos" }),
-      el("ol", { style: { margin: "0", paddingLeft: "20px" } }, con.steps.map(t => el("li", { textContent: t, style: { marginBottom: "4px" } }))),
+      ...(g.via === "computer" ? [
+        el("label", { class: "f", textContent: "Vía Computer: un navegador en tu máquina, sin API ni contraseñas guardadas" }),
+        el("p", { class: "muted", textContent: con.computer ? con.computer.note : "" }),
+        el("label", { class: "f", textContent: "Iniciar sesión una vez (en tu máquina)" }),
+        el("pre", { class: "code", textContent: `python -m ludus.computer login ${p.id} ${g.channel === "forum" ? "forocoches" : g.channel}` }),
+        el("label", { class: "f", textContent: "Publicar lo aprobado (te pide confirmación en cada envío)" }),
+        el("pre", { class: "code", textContent: `LUDUS_ADMIN_TOKEN=… python -m ludus.computer cola --ludus ${location.origin}` }),
+      ] : [
+        el("label", { class: "f", textContent: "Variable de entorno en Vercel (marcala como Sensitive)" }),
+        el("pre", { class: "code", textContent: g.env_var }),
+        el("label", { class: "f", textContent: "Valor: un JSON con esta forma" }),
+        el("pre", { class: "code", textContent: JSON.stringify(con.secret_example) }),
+        el("label", { class: "f", textContent: "Pasos" }),
+        el("ol", { style: { margin: "0", paddingLeft: "20px" } }, con.steps.map(t => el("li", { textContent: t, style: { marginBottom: "4px" } }))),
+      ]),
       g.state === "sin_puerta" || g.state === "apagada" ? el("p", { class: "warn", textContent: `Para usarla, activala en la ficha del personaje (tenants/*.json → channels.${g.channel}.enabled) o en su pestaña Puertas.` }) : null,
       g.state === "falta_bio" ? el("p", { class: "warn", textContent: "La llave está. Cuando la bio declare la ficción, marcá «bio declarada» en Puertas (y en tenants/*.json para que sobreviva a los reinicios)." }) : null,
       el("div", { class: "row", style: { marginTop: "12px" } },
@@ -422,6 +432,7 @@ async function viewConexiones(v) {
     ...cs.map(c => el("details", { class: "card", style: { marginBottom: "10px" } },
       el("summary", {}, el("b", { textContent: c.label }), " ", el("span", { class: { api: "ok", manual: "warn", planned: "faint" }[c.status], textContent: { api: "· publica por API", manual: "· a mano", planned: "· planificada" }[c.status] + (c.floor ? " · tope " + c.floor : "") })),
       el("p", { class: "muted", textContent: (c.account ? c.account + ". " : "") + c.notes }),
+      c.computer ? el("p", { class: "faint", textContent: "Computer: " + ({ tu_cuenta: "solo con tu propia sesión", permitido: "permitido", usar_api: "no, se usa la API", prohibido: "no, la red lo prohíbe" }[c.computer.policy] || c.computer.policy) + ". " + c.computer.note }) : null,
       el("ol", {}, c.steps.map(t => el("li", { textContent: t }))),
       el("div", { class: "faint" }, "Credencial: ", c.auth, " · campos: ", c.credential_fields.join(", "), c.max_chars ? " · " + c.max_chars + " caracteres" : "",
         c.next_step ? el("div", { textContent: "Siguiente paso de Ludus: " + c.next_step }) : null,

@@ -1,0 +1,451 @@
+"""El Computer de Ludus: un navegador por cuenta, que un agente usa y vos podés tomar.
+
+Para las redes donde la API no alcanza (hoy, LinkedIn), Ludus maneja un Chromium real con
+un perfil persistente, como haría una persona. Reglas, en este orden:
+
+  1. Política por sitio (`SITES`). Si la red tiene API oficial, se usa la API. Si sus normas
+     prohíben bots y no hay forma razonable, no se entra.
+  2. Nunca se guarda una contraseña. Iniciás sesión vos una vez (`login`), en la ventana; la
+     sesión queda en el perfil, fuera del repo y con permisos 700.
+  3. El agente solo elige *dónde* hacer clic. El texto que escribe es exactamente el del
+     borrador aprobado: no puede inventar nada.
+  4. Login, 2FA, captcha o cualquier duda: se detiene y te pide que tomes el control.
+     No resuelve captchas ni esconde que es un navegador automatizado.
+  5. Cada acción deja evidencia: capturas antes y después, URL, texto y hora, con su hash
+     en la auditoría encadenada de Ludus.
+
+Corre en tu máquina (o un servidor con pantalla), no en Vercel:
+
+    python -m ludus.computer login joaquin_galturn linkedin
+    python -m ludus.computer leer joaquin_galturn linkedin
+    python -m ludus.computer cola --ludus https://tu-ludus.vercel.app
+
+Requiere `pip install -e '.[computer]'` (Playwright).
+"""
+from __future__ import annotations
+
+import argparse
+import asyncio
+import hashlib
+import json
+import os
+import re
+import sys
+from dataclasses import asdict, dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Awaitable, Callable
+from urllib.parse import urlparse
+
+from .models import Channel
+
+
+# ---------- política por sitio ----------
+
+@dataclass(frozen=True)
+class Site:
+    label: str
+    domains: tuple[str, ...]
+    home: str
+    login: str
+    # permitido | tu_cuenta (solo con tu propia sesión) | usar_api | prohibido
+    policy: str
+    # personaje: perfil del navegador del personaje · operador: tu propio perfil
+    account: str = "personaje"
+    note: str = ""
+    login_markers: tuple[str, ...] = ("/login", "/checkpoint", "/authwall", "/uas/")
+
+
+SITES: dict[str, Site] = {
+    "linkedin": Site(
+        "LinkedIn", ("linkedin.com",), "https://www.linkedin.com/feed/", "https://www.linkedin.com/login",
+        "tu_cuenta", "operador",
+        "LinkedIn exige personas reales: un perfil personal de un personaje es una cuenta falsa y se cierra. "
+        "Lo viable es tu propia sesión, publicando como la página del personaje que administrás, con cada "
+        "acción aprobada y poco volumen. Su Acuerdo de usuario prohíbe la automatización: el riesgo recae "
+        "en tu cuenta, igual que con cualquier agente de navegador."),
+    "x": Site("X", ("x.com", "twitter.com"), "https://x.com/home", "https://x.com/i/flow/login", "usar_api",
+              note="Las reglas de automatización de X prohíben automatizar la web. Tiene API."),
+    "facebook": Site("Facebook", ("facebook.com",), "https://www.facebook.com/", "https://www.facebook.com/login",
+                     "usar_api", note="Meta prohíbe el acceso automatizado sin permiso. Tiene API de páginas."),
+    "instagram": Site("Instagram", ("instagram.com",), "https://www.instagram.com/", "https://www.instagram.com/accounts/login/",
+                      "usar_api", note="Meta prohíbe el acceso automatizado sin permiso. Tiene API."),
+    "threads": Site("Threads", ("threads.net", "threads.com"), "https://www.threads.net/", "https://www.threads.net/login",
+                    "usar_api", note="Tiene API oficial."),
+    "bluesky": Site("Bluesky", ("bsky.app",), "https://bsky.app/", "https://bsky.app/", "usar_api",
+                    note="API abierta y gratuita: no hace falta navegador."),
+    "reddit": Site("Reddit", ("reddit.com",), "https://www.reddit.com/", "https://www.reddit.com/login",
+                   "usar_api", note="Tiene API; automatizar la web va contra sus normas."),
+    "forocoches": Site("Forocoches", ("forocoches.com",), "https://forocoches.com/", "https://forocoches.com/",
+                       "prohibido", note="Prohíbe bots y multicuentas."),
+}
+
+SITE_CHANNEL = {"linkedin": Channel.linkedin, "x": Channel.x, "facebook": Channel.facebook,
+                "instagram": Channel.instagram, "threads": Channel.threads, "bluesky": Channel.bluesky,
+                "reddit": Channel.reddit, "forocoches": Channel.forum}
+CHANNEL_SITE = {v: k for k, v in SITE_CHANNEL.items()}
+
+RUNNABLE = {"permitido", "tu_cuenta"}
+
+
+class ComputerError(RuntimeError):
+    pass
+
+
+def site_for(channel: Channel) -> Site | None:
+    key = CHANNEL_SITE.get(channel)
+    return SITES.get(key) if key else None
+
+
+def check_policy(site_key: str, write: bool) -> Site:
+    site = SITES.get(site_key)
+    if not site:
+        raise ComputerError(f"sitio desconocido «{site_key}». Hay que sumarlo a SITES con su política.")
+    if site.policy == "prohibido" or (write and site.policy not in RUNNABLE):
+        raise ComputerError(f"{site.label}: el Computer no actúa acá ({site.policy}). {site.note}")
+    return site
+
+
+def on_site(url: str, site: Site) -> bool:
+    host = (urlparse(url).hostname or "").lower()
+    return any(host == d or host.endswith("." + d) for d in site.domains)
+
+
+# ---------- dónde viven los perfiles y la evidencia ----------
+
+def home_dir() -> Path:
+    return Path(os.environ.get("LUDUS_COMPUTER_DIR", "~/.ludus")).expanduser()
+
+
+def profile_dir(persona_id: str, site: Site) -> Path:
+    who = "operador" if site.account == "operador" else persona_id
+    p = home_dir() / "navegador" / who
+    p.mkdir(parents=True, exist_ok=True)
+    os.chmod(p, 0o700)  # las cookies de sesión son tan sensibles como una contraseña
+    return p
+
+
+def evidence_dir() -> Path:
+    p = home_dir() / "evidencia"
+    p.mkdir(parents=True, exist_ok=True)
+    return p
+
+
+# ---------- observar la página ----------
+
+INDEX_JS = r"""
+() => {
+  const sel = 'a[href], button, input, textarea, select, [contenteditable="true"], [role="button"], [role="textbox"], [role="link"], [role="menuitem"]';
+  document.querySelectorAll('[data-ludus-ref]').forEach(e => e.removeAttribute('data-ludus-ref'));
+  const out = []; let n = 0;
+  for (const e of document.querySelectorAll(sel)) {
+    const r = e.getBoundingClientRect(), st = getComputedStyle(e);
+    if (r.width < 2 || r.height < 2 || st.visibility === 'hidden' || st.display === 'none') continue;
+    if (r.bottom < 0 || r.top > innerHeight * 3) continue;
+    const ref = ++n; e.setAttribute('data-ludus-ref', String(ref));
+    const name = (e.getAttribute('aria-label') || e.innerText || e.value || e.placeholder || e.title || e.getAttribute('href') || '').trim().replace(/\s+/g, ' ').slice(0, 80);
+    const role = e.getAttribute('role') || (e.isContentEditable ? 'textbox' : e.tagName.toLowerCase());
+    out.push({ ref, role, name, disabled: !!e.disabled });
+    if (n >= 150) break;
+  }
+  return out;
+}
+"""
+
+
+async def observe(page) -> dict:
+    els = await page.evaluate(INDEX_JS)
+    text = await page.evaluate("() => document.body ? document.body.innerText : ''")
+    return {"url": page.url, "title": await page.title(), "elements": els,
+            "text": re.sub(r"\n{3,}", "\n\n", text)[:3000]}
+
+
+def render_observation(o: dict) -> str:
+    lines = [f"URL: {o['url']}", f"Título: {o['title']}", "Elementos:"]
+    lines += [f"[{e['ref']}] {e['role']} «{e['name']}»" + (" (deshabilitado)" if e["disabled"] else "") for e in o["elements"]]
+    lines += ["Texto visible:", o["text"]]
+    return "\n".join(lines)
+
+
+# ---------- el bucle del agente ----------
+
+SYSTEM = """Manejás un navegador por encargo de Ludus. Tu único trabajo es elegir el próximo paso.
+Respondé SOLO un objeto JSON, uno de estos:
+{"accion": "click", "ref": N}            hacer clic en el elemento N
+{"accion": "escribir", "ref": N}         escribir en N el texto aprobado (no lo escribas vos: Ludus lo pone)
+{"accion": "enviar", "ref": N}           el clic final que publica; solo después de escribir
+{"accion": "ir", "url": "https://..."}   navegar, solo dentro del mismo sitio
+{"accion": "ayuda", "motivo": "..."}     login, 2FA, captcha, algo raro: pedir que una persona tome el control
+{"accion": "listo"}                      el objetivo está cumplido
+{"accion": "imposible", "motivo": "..."} no se puede hacer
+Nunca resuelvas captchas, nunca aceptes permisos nuevos, nunca toques ajustes de la cuenta, nunca
+interactúes con otra cosa que lo que pide el objetivo. Ante la duda, "ayuda"."""
+
+Ask = Callable[[str], Awaitable[bool]]
+
+
+@dataclass
+class Run:
+    persona_id: str
+    site: str
+    goal: str
+    kind: str  # leer | publicar | comentar
+    text: str = ""
+    draft_id: str | None = None
+    steps: list[dict] = field(default_factory=list)
+    evidence: dict = field(default_factory=dict)
+    result: str = ""
+    final_url: str = ""
+    read: str = ""
+
+
+def _parse(text: str) -> dict:
+    m = re.search(r"\{.*\}", text, re.S)
+    if not m:
+        raise ComputerError(f"el modelo no devolvió JSON: {text[:200]}")
+    return json.loads(m.group(0))
+
+
+async def _shot(page, run: Run, tag: str) -> None:
+    ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    path = evidence_dir() / f"{ts}_{run.persona_id}_{run.site}_{tag}.png"
+    data = await page.screenshot(full_page=False)
+    path.write_bytes(data)
+    run.evidence[tag] = {"archivo": str(path), "sha256": hashlib.sha256(data).hexdigest(), "url": page.url, "ts": ts}
+
+
+async def drive(page, run: Run, llm, model: str, *, takeover: Ask, confirm: Ask, max_steps: int = 15) -> Run:
+    """Lleva la página hasta cumplir `run.goal`. Devuelve la corrida con pasos y evidencia."""
+    site = SITES[run.site]
+    write = run.kind != "leer"
+    typed = False
+    await _shot(page, run, "antes")
+    for _ in range(max_steps):
+        if any(mk in urlparse(page.url).path for mk in site.login_markers):
+            run.steps.append({"accion": "ayuda", "motivo": "pantalla de inicio de sesión"})
+            if not await takeover(f"{site.label} pide iniciar sesión. Hacelo en la ventana y confirmá."):
+                run.result = "cancelado"
+                return run
+            continue
+        obs = await observe(page)
+        user = (f"Objetivo: {run.goal}\n" + (f"Texto aprobado (lo escribe Ludus): «{run.text}»\n" if write else "")
+                + f"Pasos hechos: {json.dumps(run.steps[-6:], ensure_ascii=False)}\n\n{render_observation(obs)}")
+        raw, _ = await llm.complete(task="computer", model=model, system=SYSTEM, user=user)
+        step = _parse(raw)
+        act = step.get("accion")
+        run.steps.append(step)
+        refs = {e["ref"] for e in obs["elements"]}
+        if act in ("click", "escribir", "enviar") and step.get("ref") not in refs:
+            run.steps[-1] = step | {"error": "ref inexistente"}
+            continue
+        loc = page.locator(f'[data-ludus-ref="{step.get("ref")}"]')
+        if act == "click":
+            await loc.click()
+        elif act == "escribir":
+            if not write:
+                raise ComputerError("una lectura no escribe")
+            await loc.fill(run.text)  # sirve para inputs, textareas y contenteditable
+            typed = True
+        elif act == "enviar":
+            if not write or not typed:
+                run.steps[-1] = step | {"error": "no se envía sin haber escrito el texto aprobado"}
+                continue
+            await _shot(page, run, "antes_de_enviar")
+            if not await confirm(f"¿Publico en {site.label}?\n«{run.text}»"):
+                run.result = "cancelado"
+                return run
+            await loc.click()
+            await page.wait_for_timeout(1500)
+            await _shot(page, run, "despues")
+            run.result, run.final_url = "publicado", page.url
+            return run
+        elif act == "ir":
+            if not on_site(step.get("url", ""), site):
+                run.steps[-1] = step | {"error": "fuera del sitio"}
+                continue
+            await page.goto(step["url"])
+        elif act == "ayuda":
+            if not await takeover(f"El agente pide ayuda: {step.get('motivo', '')}"):
+                run.result = "cancelado"
+                return run
+        elif act == "listo":
+            if write:
+                run.steps[-1] = step | {"error": "falta «enviar»"}
+                continue
+            run.read = obs["text"]
+            await _shot(page, run, "despues")
+            run.result, run.final_url = "leido", page.url
+            return run
+        elif act == "imposible":
+            run.result = "imposible: " + str(step.get("motivo", ""))
+            return run
+        await page.wait_for_load_state("domcontentloaded")
+    run.result = "sin terminar: se agotaron los pasos"
+    return run
+
+
+# ---------- abrir el navegador ----------
+
+async def open_context(pw, persona_id: str, site: Site, headless: bool = False):
+    kw: dict[str, Any] = {"headless": headless, "viewport": {"width": 1280, "height": 900}, "locale": "es-AR"}
+    if os.environ.get("LUDUS_CHROMIUM"):
+        kw["executable_path"] = os.environ["LUDUS_CHROMIUM"]
+    return await pw.chromium.launch_persistent_context(str(profile_dir(persona_id, site)), **kw)
+
+
+def goal_for(kind: str, site: Site, url: str | None, page_name: str = "") -> str:
+    if kind == "leer":
+        return f"Leer lo que hay en {url or site.home}. Cuando el contenido principal esté visible, «listo»."
+    who = f" como la página «{page_name}»" if page_name else ""
+    if kind == "comentar":
+        return f"Comentar{who} en la publicación de {url} con el texto aprobado y enviarlo."
+    return f"Publicar{who} una publicación nueva con el texto aprobado y enviarla."
+
+
+# ---------- CLI ----------
+
+async def _ask_terminal(msg: str) -> bool:
+    ans = await asyncio.to_thread(input, f"\n{msg}\n[Enter = seguir · n = cancelar] ")
+    return ans.strip().lower() not in ("n", "no")
+
+
+async def _cmd_login(a) -> None:
+    from playwright.async_api import async_playwright
+    site = check_policy(a.sitio, write=False)
+    async with async_playwright() as pw:
+        ctx = await open_context(pw, a.persona, site)
+        page = ctx.pages[0] if ctx.pages else await ctx.new_page()
+        await page.goto(site.login)
+        print(f"Iniciá sesión en {site.label} en la ventana (con 2FA si lo pide).")
+        if site.account == "operador":
+            print("Usá TU cuenta: el personaje publica como la página que administrás.")
+        await asyncio.to_thread(input, "Cuando veas el inicio, apretá Enter para guardar la sesión. ")
+        await ctx.close()
+    print(f"Sesión guardada en {profile_dir(a.persona, site)} (no se guardó ninguna contraseña).")
+
+
+def _llm():
+    from .config import get_settings
+    from .llm import OpenAICompatibleLLM
+    s = get_settings()
+    if not s.llm_base_url:
+        raise SystemExit("Falta LUDUS_LLM_BASE_URL y LUDUS_LLM_API_KEY en el entorno.")
+    return OpenAICompatibleLLM(s.llm_base_url, s.llm_api_key), os.environ.get("LUDUS_COMPUTER_MODEL", s.auditor_model)
+
+
+async def _cmd_leer(a) -> None:
+    from playwright.async_api import async_playwright
+    site = check_policy(a.sitio, write=False)
+    llm, model = _llm()
+    async with async_playwright() as pw:
+        ctx = await open_context(pw, a.persona, site, headless=a.headless)
+        page = ctx.pages[0] if ctx.pages else await ctx.new_page()
+        await page.goto(a.url or site.home)
+        run = await drive(page, Run(a.persona, a.sitio, goal_for("leer", site, a.url), "leer"), llm, model,
+                          takeover=_ask_terminal, confirm=_ask_terminal)
+        await ctx.close()
+    print(run.result)
+    print(run.read[:2000])
+
+
+class LudusAPI:
+    """Habla con un Ludus (local o en Vercel) por HTTP con el token de admin."""
+
+    def __init__(self, base: str, token: str):
+        import httpx
+        self.c = httpx.AsyncClient(base_url=base.rstrip("/"), timeout=30,
+                                   headers={"Authorization": f"Bearer {token}"} if token else {})
+
+    async def get(self, path: str, **params):
+        r = await self.c.get(path, params=params)
+        r.raise_for_status()
+        return r.json()
+
+    async def post(self, path: str, body: dict):
+        r = await self.c.post(path, json=body)
+        r.raise_for_status()
+        return r.json()
+
+
+async def process_queue(api: LudusAPI, llm, model: str, open_page, *, takeover: Ask, confirm: Ask, limit: int = 3) -> list[dict]:
+    """Publica con el Computer los borradores aprobados de canales con `via: computer`."""
+    if (await api.get("/status")).get("kill_switch"):
+        return [{"resultado": "kill switch activo: no se hace nada"}]
+    out: list[dict] = []
+    for d in await api.get("/drafts", status="ready_manual"):
+        if len(out) >= limit:
+            break
+        ficha = (await api.get(f"/personas/{d['persona_id']}"))["persona"]
+        cfg = ficha["channels"].get(d["channel"], {})
+        site = site_for(Channel(d["channel"]))
+        if cfg.get("via") != "computer" or not site:
+            continue
+        key = CHANNEL_SITE[Channel(d["channel"])]
+        try:
+            check_policy(key, write=True)
+        except ComputerError as e:
+            out.append({"borrador": d["id"], "resultado": str(e)})
+            continue
+        text = "\n\n".join(d["body"])
+        reply = d.get("reply_to") or {}
+        kind = "comentar" if reply.get("url") else "publicar"
+        page, close = await open_page(d["persona_id"], site, reply.get("url") or cfg.get("page_url") or site.home)
+        try:
+            run = await drive(page, Run(d["persona_id"], key, goal_for(kind, site, reply.get("url"), cfg.get("handle", "")),
+                                        kind, text, d["id"]), llm, model, takeover=takeover, confirm=confirm)
+        finally:
+            await close()
+        row = {"borrador": d["id"], "resultado": run.result, "url": run.final_url}
+        if run.result == "publicado":
+            ev = {k: {"sha256": v["sha256"], "url": v["url"], "ts": v["ts"]} for k, v in run.evidence.items()}
+            await api.post(f"/drafts/{d['id']}/published", {"url": run.final_url, "via": "computer",
+                                                             "evidencia": ev, "pasos": len(run.steps)})
+        out.append(row)
+    return out
+
+
+async def _cmd_cola(a) -> None:
+    from playwright.async_api import async_playwright
+    llm, model = _llm()
+    api = LudusAPI(a.ludus, os.environ.get("LUDUS_ADMIN_TOKEN", ""))
+    async with async_playwright() as pw:
+        async def open_page(pid, site, url):
+            ctx = await open_context(pw, pid, site, headless=a.headless)
+            page = ctx.pages[0] if ctx.pages else await ctx.new_page()
+            await page.goto(url)
+            return page, ctx.close
+        res = await process_queue(api, llm, model, open_page, takeover=_ask_terminal,
+                                  confirm=_ask_terminal, limit=a.max)
+    print(json.dumps(res, ensure_ascii=False, indent=1))
+
+
+def main(argv: list[str] | None = None) -> None:
+    ap = argparse.ArgumentParser(prog="python -m ludus.computer", description=__doc__.split("\n\n")[0])
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    p = sub.add_parser("login", help="abrir la ventana para que inicies sesión una vez")
+    p.add_argument("persona"); p.add_argument("sitio", choices=sorted(SITES))
+    p = sub.add_parser("leer", help="leer el feed o una URL (no escribe nada)")
+    p.add_argument("persona"); p.add_argument("sitio", choices=sorted(SITES)); p.add_argument("url", nargs="?")
+    p.add_argument("--headless", action="store_true")
+    p = sub.add_parser("cola", help="publicar los borradores aprobados de canales con via=computer")
+    p.add_argument("--ludus", default=os.environ.get("LUDUS_URL", "http://127.0.0.1:8000"))
+    p.add_argument("--max", type=int, default=3)
+    p.add_argument("--headless", action="store_true")
+    sub.add_parser("sitios", help="ver la política de cada sitio")
+    a = ap.parse_args(argv)
+    if a.cmd == "sitios":
+        for k, s in SITES.items():
+            print(f"{k:11} {s.policy:10} {s.note}")
+        return
+    try:
+        asyncio.run({"login": _cmd_login, "leer": _cmd_leer, "cola": _cmd_cola}[a.cmd](a))
+    except ComputerError as e:
+        sys.exit(str(e))
+
+
+def describe() -> list[dict]:
+    return [asdict(s) | {"sitio": k, "canal": SITE_CHANNEL[k].value if k in SITE_CHANNEL else None} for k, s in SITES.items()]
+
+
+if __name__ == "__main__":
+    main()

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from enum import Enum
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
@@ -52,6 +53,10 @@ class ChannelConfig(BaseModel):
     allowed_link_domains: list[str] = Field(default_factory=list)
     communities: list[str] = Field(default_factory=list)  # subreddits, foros
     tone: str = ""
+    # api: publica un driver oficial · computer: lo publica el Computer de Ludus en tu máquina,
+    # con cada envío aprobado por una persona (ver ludus/computer.py).
+    via: Literal["api", "computer"] = "api"
+    page_url: str = ""  # para via=computer: dónde empezar (p. ej. la página del personaje)
 
 
 class Appearance(BaseModel):
@@ -149,6 +154,15 @@ class Verdict(BaseModel):
     violations: list[str] = Field(default_factory=list)
     rationale: str = ""
     by: str = "rules"  # rules | auditor
+
+
+class ManualPublication(BaseModel):
+    """Aviso de que un borrador listo para publicar a mano ya salió (por una persona o el Computer)."""
+    url: str = Field(default="", pattern=r"^(https://.*)?$")
+    via: Literal["manual", "computer"] = "manual"
+    evidencia: dict = Field(default_factory=dict)  # hashes de capturas, nunca las imágenes
+    pasos: int = 0
+    actor: str = "operador"
 
 
 class DecisionKind(str, Enum):

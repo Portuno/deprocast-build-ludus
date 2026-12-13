@@ -9,12 +9,12 @@ from fastapi.responses import HTMLResponse, JSONResponse, Response
 from pydantic import BaseModel
 
 from . import dashboard as dashboard_page
-from . import cards, connections, governance, mcp, personas, pipeline, plan, seed, telegram
+from . import cards, computer, connections, governance, mcp, personas, pipeline, plan, seed, telegram
 from .portraits import PORTRAITS
 from .config import Settings, get_settings, on_vercel
 from .db import PENDING, Store
 from .llm import LLM, BudgetedLLM, FakeLLM, OpenAICompatibleLLM
-from .models import Channel, Decision, DecisionKind, Event, Mode, Persona
+from .models import Channel, Decision, DecisionKind, Event, ManualPublication, Mode, Persona
 
 
 class ModeChange(BaseModel):
@@ -189,6 +189,14 @@ def create_app(store: Store | None = None, llm: LLM | None = None, s: Settings |
     @app.post("/drafts/{did}/retract", dependencies=[Depends(admin)])
     async def retract(did: str):
         return await pipeline.retract(did, store, actor="operador")
+
+    @app.post("/drafts/{did}/published", dependencies=[Depends(admin)])
+    def mark_published(did: str, pub: ManualPublication):
+        return pipeline.mark_published(did, pub, store)
+
+    @app.get("/computer", dependencies=[Depends(admin)])
+    def computer_sites():
+        return computer.describe()
 
     # ---------- control ----------
     @app.post("/killswitch", dependencies=[Depends(admin)])

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
 
-from . import vault
+from . import computer, vault
 from .drivers import REGISTRY
 from .governance import CHANNEL_FLOOR
 from .models import Channel, Persona
@@ -187,6 +187,8 @@ CELL_STATES = {
     "sin_driver": "Ludus todavía no publica en esta red",
     "falta_credencial": "Falta cargar la credencial en Vercel",
     "falta_bio": "Falta confirmar que el perfil declara la ficción",
+    "computer_no": "Marcada para el Computer, pero en esta red el Computer no actúa (usar la API o a mano)",
+    "por_computer": "La publica el Computer en tu máquina, con tu aprobación en cada envío",
     "lista": "Lista para publicar (según el modo)",
 }
 
@@ -204,6 +206,8 @@ def describe() -> list[dict]:
     for ch, c in CONNECTORS.items():
         d = asdict(c) | {"channel": ch.value, "has_driver": ch in REGISTRY, "steps": list(c.steps)}
         d["floor"] = CHANNEL_FLOOR[ch].value if ch in CHANNEL_FLOOR else ""
+        site = computer.site_for(ch)
+        d["computer"] = {"policy": site.policy, "note": site.note, "account": site.account} if site else None
         out.append(d)
     return out
 
@@ -223,6 +227,10 @@ def _cell(p: Persona, ch: Channel) -> dict:
         state = "sin_puerta"
     elif not cfg.enabled:
         state = "apagada"
+    elif cfg.via == "computer":
+        site = computer.site_for(ch)
+        ok = bool(site and site.policy in computer.RUNNABLE)
+        state = ("por_computer" if cfg.profile_disclosed else "falta_bio") if ok else "computer_no"
     elif ch not in REGISTRY:
         state = "sin_driver"
     elif not has_cred:
@@ -236,7 +244,8 @@ def _cell(p: Persona, ch: Channel) -> dict:
         "configured": cfg is not None, "enabled": bool(cfg and cfg.enabled),
         "handle": cfg.handle if cfg else "", "profile_disclosed": bool(cfg and cfg.profile_disclosed),
         "credential_ref": cfg.credential_ref if cfg else "", "credential_present": has_cred,
-        "env_var": env_var(ref), "state": state, "state_label": CELL_STATES[state],
+        "env_var": env_var(ref) if not (cfg and cfg.via == "computer") else "", "via": cfg.via if cfg else "api",
+        "state": state, "state_label": CELL_STATES[state],
     }
 
 

@@ -22,7 +22,7 @@ flowchart LR
 | Fase | Qué es | Quién |
 |---|---|---|
 | I · Cimientos | Personajes con trasfondo, tubería borrador → reglas → auditor → gobernanza, auditoría encadenada, panel y MCP. | hecho |
-| II · Puertas | Drivers por API oficial en once redes, matriz de conexiones y guía paso a paso. | hecho |
+| II · Puertas | Drivers por API oficial en once redes, matriz de conexiones y guía paso a paso. Más el Computer: un navegador en tu máquina para lo que no tiene API (LinkedIn), con aprobación en cada envío ([COMPUTER.md](COMPUTER.md)). | hecho |
 | III · Llaves | Crear las cuentas, declarar la ficción en cada bio, sacar los tokens y cargarlos en Vercel. Probar cada puerta. | vos |
 | IV · Memoria | Postgres persistente (Neon o Supabase), bóveda cifrada para cargar tokens desde el panel y renovación automática de los que caducan. | Ludus |
 | V · Oídos y rutina | Leer menciones y respuestas, calendario por personaje y cron que encargue solo. | Ludus |
