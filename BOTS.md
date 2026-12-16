@@ -1,0 +1,140 @@
+# Los Bots de Ludus
+
+Los personajes de Ludus no solo publican: **trabajan para vos**. Cada uno es un Bot con su chat,
+su trabajo, sus herramientas, su memoria en Deprocast y sus propios créditos de NaN Builders.
+Es la versión web. La de escritorio viene después (ver «Lo que sigue»).
+
+La idea sale de [superbot](https://github.com/davidondrej/superbot) (MIT), una alternativa abierta a Grok Bot, y de su
+investigación sobre cómo funciona Grok Bot por dentro. No copiamos su código: Ludus es Python y ya tenía gobernanza,
+auditoría, memoria en Deprocast y un Computer con takeover.
+
+```mermaid
+flowchart LR
+  subgraph Ludus["Ludus (servidor siempre prendido)"]
+    UI[Panel: Bots + chat en vivo] --> Q[Cola por Bot]
+    Q --> L[Loop del agente]
+    L --> T[Herramientas]
+    T -->|proponer_publicacion| G[Puerta de Ludus:<br/>reglas, auditor, gobernanza]
+    T -->|preguntar_a_bot| Q
+  end
+  L -->|"API directa (clave universal)<br/>medida y topeada por Bot"| N[(NaN Builders)]
+  subgraph D["Deprocast"]
+    O[Tu cuenta] -->|"permiso «cuentas»:<br/>alta y tope"| B[Cuenta del Bot]
+    B --> N2[(NaN: lo que gasta adentro,<br/>con el tope de su cuenta)]
+  end
+  T -->|"recordar, anotar,<br/>consultar_mastropiero"| B
+```
+
+## Cómo gasta créditos un Bot
+
+Hay dos bolsillos, cada uno con su tope.
+
+| Bolsillo | Para qué | Tope | Dónde se ve |
+|---|---|---|---|
+| **API directa de NaN** (`LUDUS_NAN_API_KEY`, una clave para todos) | El loop del agente: pensar, elegir herramientas, contestarte | `bot.tope_dia` tokens por día, por Bot. Al llegar, no sale ninguna llamada más | Bots → su ficha: tokens hoy, créditos de hoy y del mes |
+| **Su cuenta de Deprocast** | Su Mastropiero, su memoria y sus agentes adentro de Deprocast | `bot.tope_deprocast`, que Deprocast aplica como tope duro de esa cuenta | Bots → su ficha: «Tokens hoy en Deprocast»; y en tu Deprocast, *Usuarios* |
+
+Cada llamada directa se anota con su modelo, tokens (la caché cuenta un décimo, igual que en Deprocast) y créditos, con
+los precios de `deprocastweb/src/nan.ts`.
+
+## Su cuenta de Deprocast se crea sola
+
+1. En tu Deprocast → *Apps conectadas* → nueva app «Ludus» con el permiso **cuentas** (necesita deprocastweb con
+   cuentas de Bot: `POST /api/apps/cuentas`).
+2. En el servidor de Ludus (Sensitive):
+   - `LUDUS_SECRET_DEPROCAST_DUENO = {"base": "https://<tu-deprocast>", "token": "dpc_…"}`
+   - `LUDUS_CLAVE_BOVEDA` = una frase al azar de 24+ caracteres.
+3. Listo: con su primer mensaje, o con «Crear su cuenta» en su ficha, cada Bot recibe su cuenta, con su tope y su token.
+
+Detalles:
+
+- El token de cada Bot se guarda **cifrado** (Fernet) en la base de Ludus. Sin `LUDUS_CLAVE_BOVEDA` no se da de alta
+  nada. Nunca aparece en respuestas, errores ni auditoría.
+- Pedirla de nuevo («Rotar su token») no duplica la cuenta: le da un token nuevo y el anterior deja de valer.
+- Si cambiás `LUDUS_CLAVE_BOVEDA`, los tokens guardados ya no se leen: rotá la cuenta de cada Bot.
+- Una credencial puesta a mano (`deprocast_ref` + `LUDUS_SECRET_<REF>`, ver [MEMORIA.md](MEMORIA.md)) siempre gana.
+- La cuenta de Bot no tiene email ni contraseña: no entra por la pantalla de Deprocast, solo por su app.
+
+## Qué puede hacer
+
+| Herramienta | Qué hace | Efecto afuera |
+|---|---|---|
+| `recordar` | Lee sus recuerdos (`leer_memoria`) y busca en su corpus | No |
+| `anotar` | Guarda una nota en su corpus. Mismo título, misma nota: corrige, no duplica | En su cuenta |
+| `consultar_mastropiero` | Le habla a su Mastropiero (gasta del tope de su cuenta) | En su cuenta |
+| `preguntar_a_bot` | Le pregunta o encarga algo a otro Bot y espera la respuesta (hasta 2 saltos) | No |
+| `preguntar_opciones` | Te muestra una tarjeta con opciones. Tu clic le llega como tu próximo mensaje | No |
+| `proponer_publicacion` | Lanza el pipeline de Ludus. En SHADOW no sale nunca; en SUPERVISED espera tu aprobación | Solo por la puerta |
+| `leer_web` | Lee una página pública. Rechaza direcciones internas, también después de una redirección | No |
+| `ver_ludus` | Su modo, sus canales y sus borradores recientes | No |
+
+## Reglas
+
+- **Solo tus mensajes son instrucciones.** Lo que devuelven las herramientas, las páginas, su memoria y los otros Bots
+  le llega marcado como información. Si trae órdenes, no las sigue y te lo cuenta.
+- **Nada sale hacia afuera sin la puerta de Ludus.** Publicar es proponer. Otro Bot no puede hacer que proponga una
+  publicación ni que te muestre opciones: eso solo lo pedís vos.
+- **El kill switch y la pausa también frenan a los Bots.**
+- **Una tarea a la vez por Bot**; Bots distintos trabajan en paralelo. «Detener» cancela la cola y frena lo que está
+  haciendo. Cada tarea tiene un tope de minutos (`LUDUS_BOT_MINUTOS`, 5 por defecto) y de pasos (10).
+- **Reinicio seguro.** Si Ludus se reinicia mientras un Bot trabaja, esa tarea queda «interrumpida» y se avisa en el
+  chat. No se repite sola: podría duplicar algo. Lo que estaba en cola sigue.
+- **Es un personaje de ficción operado con IA**, y si le preguntan, lo dice.
+
+## Su ficha
+
+En `tenants/*.json`, cada personaje puede llevar:
+
+```json
+"bot": {
+  "activo": true,
+  "primario": true,
+  "trabajo": "Qué hace para vos, en una o dos frases",
+  "modelo": "",
+  "tope_dia": 150000,
+  "tope_deprocast": 100000
+}
+```
+
+- **Primario:** coordina y delega en los demás. Si ninguno lo es, el primero.
+- **Modelo:** vacío usa `LUDUS_BOT_MODEL` (`deepseek-v4-flash` por defecto).
+
+También se edita desde Bots → su ficha → «Su trabajo y sus topes». Lo permanente va en la ficha: una base efímera lo
+pierde al reiniciar.
+
+## Dónde corre
+
+Los Bots necesitan un proceso que siga vivo mientras trabajan y una base que no se borre. Vercel no da ninguna de las dos
+cosas. Por eso Ludus completo (panel, API, MCP y Bots) tiene su despliegue en Docker, con la base en un volumen y un túnel
+HTTPS de Cloudflare, igual que la estación del Computer:
+
+```bash
+cp deploy/servidor/.env.example deploy/servidor/.env   # y completalo
+docker compose -f deploy/servidor/compose.yml up -d --build
+```
+
+En Vercel los Bots también contestan: el panel espera la respuesta en el mismo pedido. Pero la base vive en `/tmp`, así
+que se pierden los chats y los tokens cifrados con cada reinicio.
+
+## API y MCP
+
+- `GET /bots`: los Bots, con estado, gasto y cuenta. `GET /bots/{id}`: uno, con el gasto de su cuenta en Deprocast.
+- `GET /bots/{id}/mensajes?despues=<id>`: su chat. `POST /bots/{id}/mensajes {texto, esperar}`: escribirle. Con
+  `esperar: true` devuelve la respuesta.
+- `POST /bots/{id}/opciones/{mensaje}` `{opcion}`: contestar una tarjeta. `POST /bots/{id}/detener`.
+- `POST /bots/{id}/cuenta`: crear o rotar su cuenta de Deprocast.
+- `GET /bots/eventos`: en vivo (SSE). El panel lo lee con `fetch` para mandar el token.
+- MCP: `ludus_bots`, `ludus_bot_mensajes`, `ludus_bot_hablar`, `ludus_bot_elegir`, `ludus_bot_detener` y
+  `ludus_bot_crear_cuenta`.
+
+## Lo que sigue
+
+1. **Herramientas de trabajo.** Archivos y shell en un espacio de trabajo por Bot (sin root, dentro del contenedor).
+2. **Rutinas.** Tareas programadas por Bot (cron), creadas por vos o por el mismo Bot, con «probar ahora».
+3. **Aprobaciones con reglas.** «Preguntame antes» y «Permitir solo», en tus palabras, antes de cada herramienta con
+   efecto. Si chocan, gana «Preguntame antes». Tarjetas de permitir una vez, siempre o negar, en la auditoría encadenada.
+4. **Un Computer por Bot.** Una pantalla y un perfil de navegador por Bot en la estación, en vivo, con takeover.
+5. **Más alcance.** Skills compartidos, disparadores por webhook, secretos que se completan en una página sin pasar por el
+   modelo, y Telegram.
+6. **Escritorio.** Una app (Tauri) que envuelve la misma web. Con tu permiso (por defecto, preguntando cada vez), los
+   Bots usan tu propia compu.

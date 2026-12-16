@@ -1,0 +1,42 @@
+# Ludus con sus Bots + túnel HTTPS de Cloudflare. No abre ningún puerto en la máquina.
+#
+#   cp deploy/servidor/.env.example deploy/servidor/.env   # y completalo
+#   docker compose -f deploy/servidor/compose.yml up -d --build
+#
+# Prueba rápida sin dominio (URL al azar de trycloudflare.com, cambia en cada arranque):
+#   docker compose -f deploy/servidor/compose.yml --profile rapido up -d --build ludus tunel-rapido
+#   docker compose -f deploy/servidor/compose.yml logs tunel-rapido | grep trycloudflare
+name: ludus
+
+services:
+  ludus:
+    build:
+      context: ../..
+      dockerfile: deploy/servidor/Dockerfile
+    env_file: .env
+    environment:
+      LUDUS_ADMIN_TOKEN: "${LUDUS_ADMIN_TOKEN:?definí LUDUS_ADMIN_TOKEN en .env, el panel queda en internet}"
+    volumes:
+      - ludus-data:/data         # la base: modos, borradores, chats, auditoría y los tokens cifrados de los Bots
+    restart: unless-stopped
+
+  tunel:
+    image: cloudflare/cloudflared:latest
+    command: ["tunnel", "--no-autoupdate", "run"]
+    environment:
+      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:-}
+    depends_on:
+      ludus:
+        condition: service_healthy
+    restart: unless-stopped
+
+  tunel-rapido:
+    image: cloudflare/cloudflared:latest
+    command: ["tunnel", "--no-autoupdate", "--url", "http://ludus:8000"]
+    depends_on:
+      ludus:
+        condition: service_healthy
+    profiles: ["rapido"]
+
+volumes:
+  ludus-data:

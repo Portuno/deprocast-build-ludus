@@ -95,6 +95,37 @@ HTML = r"""<!DOCTYPE html>
   table.matrix th, table.matrix td { text-align:center; padding:8px 6px; font-size:13px } table.matrix th:first-child { text-align:left; min-width:150px }
   td.cell { cursor:pointer; border-radius:8px } td.cell:hover { background:var(--bg2) } td.cell .dot { font-size:18px; line-height:1 }
   details summary { cursor:pointer } details[open] summary { margin-bottom:8px }
+
+  /* bots */
+  .bots { display:grid; grid-template-columns:230px minmax(0,1fr) 270px; gap:16px; align-items:start }
+  .bots aside { display:flex; flex-direction:column; gap:4px }
+  .botitem { display:flex; gap:10px; align-items:center; padding:8px; border-radius:12px; cursor:pointer; border:1px solid transparent; text-align:left; background:none; width:100% }
+  .botitem:hover { border-color:var(--line) } .botitem.on { background:var(--card); border-color:color-mix(in srgb, var(--c) 45%, var(--line)) }
+  .botitem .portrait { width:38px; height:50px; border-radius:8px } .botitem .portrait .glyph { font-size:18px }
+  .botitem .who { min-width:0 } .botitem .who b { font-family:var(--serif); font-weight:500; font-size:16px; display:block }
+  .botitem .who small { color:var(--faint); display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+  .sdot { display:inline-block; width:8px; height:8px; border-radius:50%; background:var(--faint); margin-right:6px; vertical-align:middle }
+  .sdot.trabajando { background:var(--ok); animation:pulse 1.2s infinite } .sdot.en_cola { background:var(--warn) }
+  @keyframes pulse { 50% { opacity:.35 } }
+  .chat { display:flex; flex-direction:column; min-height:62vh; padding:0; overflow:hidden }
+  .chathead { padding:14px 18px; border-bottom:1px solid var(--line); display:flex; gap:12px; align-items:center }
+  .chatlog { flex:1; overflow:auto; max-height:60vh; min-height:40vh; padding:16px 18px; display:flex; flex-direction:column; gap:10px }
+  .msg { max-width:82%; padding:9px 13px; border-radius:14px; white-space:pre-wrap; overflow-wrap:anywhere }
+  .msg.user { align-self:flex-end; background:color-mix(in srgb, var(--gold) 16%, var(--card)); border-bottom-right-radius:4px }
+  .msg.bot { align-self:flex-start; background:var(--bg2); border-bottom-left-radius:4px }
+  .msg.peer { align-self:flex-start; border:1px dashed var(--line); background:none }
+  .msg.herramienta { align-self:flex-start; font-size:12px; color:var(--faint); padding:0 4px }
+  .msg.sistema { align-self:center; color:var(--warn); font-size:13px; text-align:center }
+  .msg.opciones { align-self:flex-start; background:var(--bg2); border:1px solid color-mix(in srgb, var(--gold) 45%, var(--line)) }
+  .msg .meta { display:block; font-size:11px; color:var(--faint); margin-top:4px }
+  .msg.opciones .row { margin-top:8px } .msg.opciones button.on { background:var(--acc); color:#16130a; border-color:var(--acc) }
+  .composer { border-top:1px solid var(--line); padding:12px; display:flex; gap:8px; align-items:flex-end }
+  .composer textarea { min-height:46px; max-height:200px }
+  .typing { font-size:13px; color:var(--muted); padding:0 18px 8px; min-height:20px }
+  .ficha .kv { display:flex; justify-content:space-between; gap:8px; font-size:14px; padding:3px 0 } .ficha .kv span:first-child { color:var(--muted) }
+  .meter { height:6px; border-radius:4px; background:var(--bg2); overflow:hidden; margin:4px 0 10px } .meter i { display:block; height:100%; background:var(--ok) }
+  .meter i.warn { background:var(--warn) } .meter i.bad { background:var(--bad) }
+  @media (max-width:980px) { .bots { grid-template-columns:1fr } .bots aside { flex-direction:row; overflow-x:auto } .botitem { width:auto; flex:none } .botitem .who small { display:none } }
   @media (max-width:640px) { header { position:static; padding:12px 16px; gap:10px } main { padding:18px 14px 60px } .hero { padding:18px } .hero h2 { font-size:30px } .portrait.big { width:140px; height:190px } .gate { grid-template-columns:1fr } }
 </style>
 </head>
@@ -103,6 +134,7 @@ HTML = r"""<!DOCTYPE html>
   <a class="brand" href="#/">LUDUS</a>
   <nav id="nav">
     <a href="#/" data-r="">Atrio</a>
+    <a href="#/bots" data-r="bots">Bots</a>
     <a href="#/borradores" data-r="borradores">Borradores <span id="npend" class="faint"></span></a>
     <a href="#/conexiones" data-r="conexiones">Conexiones</a>
     <a href="#/plan" data-r="plan">Plan</a>
@@ -580,6 +612,147 @@ async function viewSistema(v) {
         try { const r = await api("/personas/sync", { method: "POST" }); alert("Cargados: " + r.loaded.join(", ") + (Object.keys(r.errors).length ? "\nErrores: " + JSON.stringify(r.errors) : "")); } catch (e) { alert(e.message); } } })));
 }
 
+/* ---------- Bots ---------- */
+let botLive = null;  // el stream en vivo de la vista Bots (se corta al salir)
+const ESTADOS_BOT = { libre: "libre", trabajando: "trabajando", en_cola: "en cola" };
+const miles = n => Number(n || 0).toLocaleString("es-AR");
+function meter(used, cap) {
+  const pct = cap ? Math.min(100, Math.round(100 * used / cap)) : 0;
+  return el("div", { class: "meter" }, el("i", { class: pct >= 100 ? "bad" : pct >= 80 ? "warn" : "", style: { width: pct + "%" } }));
+}
+async function viewBots(v, pid) {
+  let data; try { data = await api("/bots"); } catch (e) { return v.append(fail(e)); }
+  if (!data.bots.length) return v.append(el("h2", { textContent: "Bots" }), el("p", { class: "empty", textContent: "No hay personajes con el Bot activo (bot.activo en su ficha)." }));
+  const cur = data.bots.find(b => b.id === pid) || data.bots.find(b => b.primario) || data.bots[0];
+  const asP = b => ({ name: b.nombre, appearance: b.apariencia });
+  const warns = [];
+  if (!data.listo.nan) warns.push("Falta la API de NaN: definí LUDUS_NAN_API_KEY en el servidor (Sensitive). Sin ella los Bots no contestan.");
+  if (data.listo.kill_switch) warns.push("El kill switch está encendido: los Bots no trabajan.");
+  if (!data.listo.cuentas.dueno || !data.listo.cuentas.clave) warns.push("Alta automática de cuentas de Deprocast: falta " + [!data.listo.cuentas.dueno && data.listo.cuentas.env_dueno, !data.listo.cuentas.clave && data.listo.cuentas.env_clave].filter(Boolean).join(" y ") + ". Mientras tanto, los Bots trabajan sin memoria.");
+  const side = el("aside", {}, data.bots.map(b => el("button", { class: "botitem" + (b.id === cur.id ? " on" : ""), "--c": color(asP(b)), onclick: () => { location.hash = "#/bots/" + b.id; } },
+    portrait(asP(b)), el("span", { class: "who" }, el("b", { textContent: b.nombre }),
+      el("small", {}, el("i", { class: "sdot " + b.estado, id: "sdot-" + b.id }), (b.primario ? "primario · " : "") + (b.trabajo || b.epiteto || ""))))));
+  const log = el("div", { class: "chatlog", id: "chatlog" });
+  const typing = el("div", { class: "typing", id: "typing" });
+  const input = el("textarea", { placeholder: `Escribile a ${cur.nombre}… (Enter envía, Shift+Enter salta de línea)` });
+  const stopBtn = el("button", { class: "danger", textContent: "Detener", title: "Cancela la cola y frena lo que está haciendo", onclick: async () => { try { await api(`/bots/${cur.id}/detener`, { method: "POST" }); } catch (e) { alert(e.message); } } });
+  const send = async () => {
+    const texto = input.value.trim(); if (!texto) return;
+    input.value = ""; input.focus();
+    try {
+      if (data.listo.esperar) typing.textContent = `${cur.nombre} está trabajando…`;
+      const r = await api(`/bots/${cur.id}/mensajes`, { method: "POST", body: JSON.stringify({ texto, actor: "panel", esperar: data.listo.esperar }) });
+      addMsg(r.mensaje); if (data.listo.esperar) { await refresh(); loadFicha(); } else poll();
+    } catch (e) { input.value = texto; alert(e.message); }
+  };
+  input.onkeydown = e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } };
+  const chat = el("div", { class: "card chat", "--c": color(asP(cur)) },
+    el("div", { class: "chathead" }, el("div", {}, el("h3", { textContent: cur.nombre }), el("div", { class: "faint", textContent: cur.trabajo || "Sin trabajo definido: ponéselo en su ficha (bot.trabajo)." }))),
+    log, typing, el("div", { class: "composer" }, input, el("button", { class: "primary", textContent: "Enviar", onclick: send }), stopBtn));
+  const ficha = el("div", { class: "card ficha" }, el("p", { class: "faint", textContent: "Cargando su ficha…" }));
+  v.append(el("h2", { textContent: "Bots" }),
+    el("p", { class: "lede", textContent: "Tus personajes trabajando para vos. Cada uno gasta créditos de NaN contra su propio tope, y tiene su cuenta de Deprocast con su memoria. Nada sale hacia afuera sin pasar por la puerta de Ludus." }),
+    warns.length ? el("div", { class: "banner" }, el("ul", {}, warns.map(w => el("li", { textContent: w })))) : null,
+    el("div", { class: "bots" }, side, chat, ficha));
+
+  let last = 0; const seen = new Map();
+  function render(m) {
+    const d = m.datos || {};
+    if (m.rol === "herramienta") return el("div", { class: "msg herramienta", textContent: `${d.ok ? "⚙" : "⚠"} usó ${m.texto}` + (d.args && Object.keys(d.args).length ? ` · ${Object.values(d.args).map(x => typeof x === "string" ? x : JSON.stringify(x)).join(" · ").slice(0, 140)}` : ""), title: d.resultado || "" });
+    if (m.rol === "opciones") return el("div", { class: "msg opciones" }, el("div", { textContent: m.texto }),
+      el("div", { class: "row" }, (d.opciones || []).map(o => el("button", { textContent: o, class: d.elegida === o ? "on" : "", disabled: !!d.elegida, onclick: async () => {
+        try { const r = await api(`/bots/${cur.id}/opciones/${m.id}`, { method: "POST", body: JSON.stringify({ opcion: o, actor: "panel", esperar: data.listo.esperar }) }); addMsg(r.mensaje); if (data.listo.esperar) await refresh(); else poll(); } catch (e) { alert(e.message); } } }))));
+    const who = m.rol === "peer" ? `de ${d.de || "otro Bot"} · ` : "";
+    const st = m.rol === "user" && m.estado !== "hecho" ? ` · ${m.estado.replace("_", " ")}` : "";
+    return el("div", { class: "msg " + m.rol }, el("span", { textContent: m.texto }), el("span", { class: "meta", textContent: who + new Date(m.creado).toLocaleTimeString("es-AR", { hour: "2-digit", minute: "2-digit" }) + st }));
+  }
+  function addMsg(m) {
+    const hint = document.getElementById("chat-vacio"); if (hint) hint.remove();
+    const node = render(m), old = seen.get(m.id);
+    if (old) old.replaceWith(node); else { const stick = log.scrollHeight - log.scrollTop - log.clientHeight < 60; log.append(node); if (stick) log.scrollTop = log.scrollHeight; }
+    seen.set(m.id, node); last = Math.max(last, m.id);
+  }
+  async function refresh(all = false) {
+    try {
+      const r = await api(`/bots/${cur.id}/mensajes?despues=${all ? 0 : last}`);
+      r.mensajes.forEach(addMsg);
+      typing.textContent = r.estado === "trabajando" ? `${cur.nombre} está ${r.detalle || "trabajando"}…` : r.estado === "en_cola" ? `${r.en_cola} en cola` : "";
+      return r.estado;
+    } catch { return "libre"; }
+  }
+  let polling = null;
+  function poll() { if (polling || botLive) return; polling = setInterval(async () => { if ((await refresh()) === "libre") { clearInterval(polling); polling = null; } }, 2000); }
+  async function loadFicha() {
+    let b; try { b = await api(`/bots/${cur.id}`); } catch (e) { return ficha.replaceChildren(fail(e)); }
+    const g = b.gasto, c = b.cuenta, dg = c.gasto || {};
+    const acct = c.conectada
+      ? [el("div", { class: "kv" }, el("span", { textContent: "Cuenta" }), el("span", { textContent: c.fuente === "manual" ? "a mano" : `automática · #${(c.automatica || {}).cuenta_id}` })),
+         dg.tope_dia !== undefined ? [el("div", { class: "kv" }, el("span", { textContent: "Tokens hoy en Deprocast" }), el("span", { textContent: `${miles(dg.tokens_hoy)} / ${dg.tope_dia ? miles(dg.tope_dia) : "∞"}` })), meter(dg.tokens_hoy, dg.tope_dia)] : null,
+         c.error ? el("p", { class: "faint", textContent: "No contestó: " + c.error }) : null]
+      : [el("p", { class: "muted", textContent: "Todavía sin cuenta de Deprocast: trabaja sin memoria." })];
+    ficha.replaceChildren(
+      el("h3", { textContent: "Créditos de NaN" }), el("p", { class: "faint", textContent: `API directa · ${b.modelo}` }),
+      el("div", { class: "kv" }, el("span", { textContent: "Tokens hoy" }), el("span", { textContent: `${miles(g.tokens_hoy)} / ${g.tope_dia ? miles(g.tope_dia) : "∞"}` })), meter(g.tokens_hoy, g.tope_dia),
+      el("div", { class: "kv" }, el("span", { textContent: "Créditos hoy" }), el("span", { textContent: g.creditos_hoy.toLocaleString("es-AR") })),
+      el("div", { class: "kv" }, el("span", { textContent: "Créditos del mes" }), el("span", { textContent: g.creditos_mes.toLocaleString("es-AR") })),
+      el("div", { class: "kv" }, el("span", { textContent: "Llamadas hoy" }), el("span", { textContent: miles(g.llamadas_hoy) })),
+      el("h3", { textContent: "Su Deprocast", style: { marginTop: "18px" } }), el("p", { class: "faint", textContent: `Memoria y gastos adentro de Deprocast (tope ${miles(c.tope_deprocast)} por día)` }),
+      ...acct.flat(),
+      c.fuente !== "manual" ? el("button", { textContent: c.conectada ? "Rotar su token" : "Crear su cuenta", disabled: !(data.listo.cuentas.dueno && data.listo.cuentas.clave), title: "Desde tu cuenta, con el permiso «cuentas»", onclick: async e => {
+        e.target.disabled = true; try { await api(`/bots/${cur.id}/cuenta`, { method: "POST" }); loadFicha(); } catch (err) { alert(err.message); e.target.disabled = false; } } }) : null,
+      el("details", { style: { marginTop: "16px" } }, el("summary", { textContent: "Su trabajo y sus topes" }), editBot()),
+      el("p", { style: { marginTop: "12px" } }, el("a", { href: `#/p/${cur.id}/memoria`, textContent: "Su memoria →" }), " ", el("a", { href: `#/p/${cur.id}`, textContent: "Su expediente →" })));
+  }
+  function editBot() {
+    const f = { trabajo: el("textarea", { value: cur.trabajo || "", placeholder: "Qué hace para vos, en una o dos frases" }),
+      tope: el("input", { type: "number", min: 0, step: 10000, value: cur.gasto.tope_dia }),
+      topeD: el("input", { type: "number", min: 0, step: 10000, value: 0 }),
+      prim: el("input", { type: "checkbox", checked: cur.primario }) };
+    api(`/personas/${cur.id}`).then(r => { f.topeD.value = r.persona.bot.tope_deprocast; f.prim.checked = !!r.persona.bot.primario; }).catch(() => {});
+    return el("div", {}, el("label", { class: "f", textContent: "Trabajo" }), f.trabajo,
+      el("label", { class: "f", textContent: "Tope de NaN por día (tokens, API directa)" }), f.tope,
+      el("label", { class: "f", textContent: "Tope en Deprocast por día (se aplica al crear o rotar su cuenta)" }), f.topeD,
+      el("label", { class: "f" }, f.prim, " Primario (coordina y delega en los demás)"),
+      el("p", { class: "faint", textContent: "Lo permanente va en su ficha de tenants/*.json (\"bot\": {…}): una base efímera lo pierde al reiniciar." }),
+      el("button", { class: "primary", textContent: "Guardar", style: { marginTop: "10px" }, onclick: async e => {
+        e.target.disabled = true;
+        try {
+          const p = (await api(`/personas/${cur.id}`)).persona;
+          p.bot = { ...p.bot, trabajo: f.trabajo.value.trim(), tope_dia: Number(f.tope.value) || 0, tope_deprocast: Number(f.topeD.value) || 0, primario: f.prim.checked };
+          await api(`/personas/${cur.id}`, { method: "PUT", body: JSON.stringify(p) });
+          route();
+        } catch (err) { alert(err.message); e.target.disabled = false; } } }));
+  }
+  await refresh(true);
+  if (!seen.size) log.append(el("p", { class: "empty", id: "chat-vacio", textContent: `Todavía no hablaron. Pedile algo de su trabajo: ${cur.nombre} recuerda con su memoria de Deprocast, consulta a los demás Bots y te propone publicaciones que pasan por tu aprobación.` }));
+  log.scrollTop = log.scrollHeight; loadFicha(); input.focus();
+  // En vivo: SSE leído con fetch (lleva el token). Si se corta, queda el sondeo mientras trabaja.
+  if (botLive) botLive.abort();
+  const ctl = new AbortController(); botLive = ctl;
+  (async () => {
+    try {
+      const r = await fetch("/bots/eventos", { headers: { Authorization: "Bearer " + tok() }, signal: ctl.signal });
+      if (!r.ok || !r.body) throw new Error();
+      const rd = r.body.getReader(), dec = new TextDecoder(); let buf = "";
+      for (;;) {
+        const { value, done } = await rd.read(); if (done) break;
+        buf += dec.decode(value, { stream: true });
+        let i; while ((i = buf.indexOf("\n\n")) >= 0) {
+          const chunk = buf.slice(0, i); buf = buf.slice(i + 2);
+          const line = chunk.split("\n").find(l => l.startsWith("data: ")); if (!line) continue;
+          const ev = JSON.parse(line.slice(6));
+          if (ev.tipo === "estado") { const dot = document.getElementById("sdot-" + ev.persona_id); if (dot) dot.className = "sdot " + (ev.estado === "libre" ? "libre" : "trabajando"); }
+          if (ev.persona_id !== cur.id) continue;
+          if (ev.tipo === "mensaje") addMsg(ev.mensaje);
+          if (ev.tipo === "estado") { typing.textContent = ev.estado === "trabajando" ? `${cur.nombre} está ${ev.detalle || "trabajando"}…` : ""; if (ev.estado === "libre") loadFicha(); }
+          if (ev.tipo === "resync") refresh(true);
+        }
+      }
+    } catch {}
+    if (botLive === ctl) { botLive = null; poll(); }
+  })();
+}
+
 /* ---------- router ---------- */
 async function route() {
   const parts = location.hash.replace(/^#\/?/, "").split("/").filter(Boolean);
@@ -587,7 +760,9 @@ async function route() {
   for (const a of document.querySelectorAll("#nav a")) a.classList.toggle("on", a.dataset.r === (parts[0] === "p" ? "" : parts[0] || ""));
   loadStatus();
   if (!state.personas.length) { try { state.personas = await api("/personas"); } catch {} }
+  if (botLive && parts[0] !== "bots") { botLive.abort(); botLive = null; }
   if (parts[0] === "p" && parts[1]) return viewPersona(v, parts[1], parts[2]);
+  if (parts[0] === "bots") return viewBots(v, parts[1]);
   ({ borradores: viewBorradores, conexiones: viewConexiones, plan: viewPlan, computer: viewComputer, auditoria: viewAuditoria, sistema: viewSistema }[parts[0]] || viewAtrio)(v);
   window.scrollTo(0, 0);
 }

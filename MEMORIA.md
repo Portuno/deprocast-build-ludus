@@ -51,8 +51,15 @@ El auditor y la gobernanza no cambian.
 
 - `llm_daily_token_budget` en su ficha: lo que gasta **Ludus** escribiendo y auditando.
 - `tope_dia` de su cuenta en Deprocast: lo que gasta **su memoria** (Mastropiero, la liga que procesa su corpus).
+- `bot.tope_dia`: lo que gasta **como Bot** con la API directa de NaN (ver [BOTS.md](BOTS.md)).
 
 ## Armarle la cuenta a un personaje
+
+**Lo normal ahora es el alta automática:** con una app tuya con el permiso `cuentas`, `LUDUS_SECRET_DEPROCAST_DUENO` y
+`LUDUS_CLAVE_BOVEDA`, la cuenta se crea sola desde Bots → su ficha → «Crear su cuenta», o con su primer mensaje. Queda con
+su tope (`bot.tope_deprocast`) y los cuatro permisos. Ver [BOTS.md](BOTS.md).
+
+A mano (la credencial manual gana sobre la automática):
 
 1. En tu Deprocast (dueño) → **Usuarios**: invitá una cuenta para el personaje.
 2. Ponele su **tope diario** de tokens (`/usuarios/<id>/tope`). Empezá bajo, por ejemplo 50.000.

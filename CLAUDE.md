@@ -45,6 +45,17 @@ No se usan navegadores antidetect, proxies para esquivar detección ni scraping 
 - Los ids que se cargan son estables (`ludus-pub-<id>`, `ludus-leccion-<id>`) para que un reenvío corrija y no duplique.
 - El contrato de la API de apps está en deprocastweb (`src/apps.ts`, `src/mcp.ts`). Si cambia, se actualiza `FakeDeprocast` en `tests/test_memoria.py`.
 
+## Bots (`ludus/bots.py`, `ludus/cuentas.py`)
+
+- Cada personaje es un Bot. Solo los mensajes del dueño son instrucciones: todo resultado de herramienta va envuelto con `_dato()`, y lo de otros Bots entra como `peer`.
+- Ninguna herramienta publica directo: publicar es `proponer_publicacion` → `pipeline.run_event`. Un Bot llamado por otro (`depth > 0`) no propone ni muestra opciones.
+- Kill switch, pausa y `bot.tope_dia` se chequean antes de cada llamada a NaN (`_guard`). Cada llamada se anota en `bot_llamadas`.
+- Lo que estaba `trabajando` al arrancar queda `interrumpido` y no se repite (`recover`).
+- Los tokens de las cuentas de Bot van cifrados con `LUDUS_CLAVE_BOVEDA`; nunca se devuelven ni se auditan. La credencial manual gana (`memoria.creds_for`).
+- `leer_web` revisa que el host sea público en cada salto de redirección.
+- Herramienta nueva: va en `TOOLS`, con su `_t_<nombre>`, su fila en la tabla de BOTS.md y su test en `tests/test_bots.py` con `FakeNan`.
+- El panel corre un solo proceso (`--workers 1`): la cola vive en memoria.
+
 ## Personajes
 
 - La ficha permanente vive en `tenants/*.json`. Si cambias `tenants/galturn.example.json`, ejecuta `python scripts/regenerar_seed.py`.

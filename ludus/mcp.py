@@ -16,19 +16,20 @@ import os
 from dataclasses import dataclass
 from typing import Any, Awaitable, Callable
 
-from . import computer, connections, governance, memoria, personas, pipeline, plan
+from . import bots, computer, connections, cuentas, governance, memoria, personas, pipeline, plan
 from .config import Settings
 from .db import PENDING, SHADOWED, Store
 from .llm import BudgetedLLM, FakeLLM
 from .models import Channel, Decision, DecisionKind, Event, ManualPublication, Mode, MODE_STRICTNESS, Persona
 
 PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
-SERVER_INFO = {"name": "ludus", "title": "Ludus · personajes de Deprocast", "version": "0.6.1"}
+SERVER_INFO = {"name": "ludus", "title": "Ludus · personajes de Deprocast", "version": "0.7.0"}
 INSTRUCTIONS = (
     "Ludus es el edificio de Deprocast donde viven personajes de ficción declarados. "
     "Empieza con ludus_listar_personajes y ludus_ver_personaje. Para que un personaje escriba, "
     "usa ludus_encargar: genera borradores que pasan por reglas, auditor y gobernanza. "
-    "Nada se publica sin pasar por la puerta: en SHADOW nunca, en SUPERVISED espera a una persona."
+    "Nada se publica sin pasar por la puerta: en SHADOW nunca, en SUPERVISED espera a una persona. "
+    "Los personajes también son Bots que trabajan para su dueño: ludus_bots los lista y ludus_bot_hablar les escribe."
 )
 
 # Endpoint REST → herramienta MCP equivalente. Mantener sincronizado (lo comprueba un test).
@@ -58,6 +59,14 @@ COVERAGE: dict[str, str] = {
     "POST /personas/{pid}/memoria/sincronizar": "ludus_sincronizar_memoria",
     "POST /killswitch": "ludus_kill_switch",
     "GET /audit": "ludus_auditoria",
+    "GET /bots": "ludus_bots",
+    "GET /bots/{pid}": "ludus_bots",
+    "GET /bots/eventos": "ludus_bot_mensajes",  # el stream en vivo: por MCP se lee el chat
+    "GET /bots/{pid}/mensajes": "ludus_bot_mensajes",
+    "POST /bots/{pid}/mensajes": "ludus_bot_hablar",
+    "POST /bots/{pid}/opciones/{mid}": "ludus_bot_elegir",
+    "POST /bots/{pid}/detener": "ludus_bot_detener",
+    "POST /bots/{pid}/cuenta": "ludus_bot_crear_cuenta",
 }
 
 
@@ -83,7 +92,7 @@ STR = {"type": "string"}
 CHANNELS = {"type": "string", "enum": [c.value for c in Channel]}
 
 
-def build_tools(store: Store, llm: BudgetedLLM, s: Settings, notify=None) -> dict[str, Tool]:
+def build_tools(store: Store, llm: BudgetedLLM, s: Settings, notify=None, engine=None) -> dict[str, Tool]:
     can_approve = os.environ.get("LUDUS_MCP_PUEDE_APROBAR") == "1"
 
     def persona_or_fail(pid: str) -> Persona:
@@ -203,6 +212,54 @@ def build_tools(store: Store, llm: BudgetedLLM, s: Settings, notify=None) -> dic
     async def auditoria(a):
         return {"integra": store.verify_audit(), "entradas": store.audit_log(int(a.get("limite", 50)))}
 
+    def eng() -> "bots.Bots":
+        if engine is None:
+            raise ToolError("los Bots no están disponibles en este servidor")
+        return engine
+
+    async def bots_(a):
+        e = eng()
+        if a.get("persona_id"):
+            return await e.summary(persona_or_fail(a["persona_id"]), con_deprocast=True)
+        prim = e.primary()
+        return {"bots": [await e.summary(p) for p in e.roster()], "primario": prim.id if prim else None,
+                "listo": {"nan": e.chat is not None, "cuentas": cuentas.ready()}}
+
+    async def bot_mensajes(a):
+        persona_or_fail(a["persona_id"])
+        return {"mensajes": eng().messages(a["persona_id"], after=int(a.get("despues", 0)),
+                                           limit=max(1, min(int(a.get("limite", 50)), 200))),
+                **eng().state_of(a["persona_id"])}
+
+    async def bot_hablar(a):
+        persona_or_fail(a["persona_id"])
+        try:
+            return await eng().ask_and_wait(a["persona_id"], a["texto"], actor=f"mcp:{a.get('agente', 'agente')}")
+        except bots.BotError as e:
+            raise ToolError(str(e)) from None
+
+    async def bot_elegir(a):
+        persona_or_fail(a["persona_id"])
+        e = eng()
+        try:
+            m = e.choose(a["persona_id"], int(a["mensaje_id"]), a["opcion"], actor=f"mcp:{a.get('agente', 'agente')}")
+        except bots.BotError as err:
+            raise ToolError(str(err)) from None
+        await e.run(a["persona_id"])
+        return {"mensaje": m, "respuestas": [x for x in e.messages(a["persona_id"], after=m["id"])
+                                             if x["rol"] in (bots.BOT, bots.CARD, bots.SYSTEM)]}
+
+    async def bot_detener(a):
+        persona_or_fail(a["persona_id"])
+        return eng().stop(a["persona_id"], actor="mcp")
+
+    async def bot_cuenta(a):
+        p = persona_or_fail(a["persona_id"])
+        try:
+            return await cuentas.provision(store, p, actor="mcp")
+        except cuentas.CuentaError as e:
+            raise ToolError(str(e)) from None
+
     pid = {"persona_id": STR}
     tools = [
         Tool("ludus_estado", "Estado de Ludus", "Kill switch, pendientes, integridad de la auditoría y personajes.",
@@ -270,6 +327,25 @@ def build_tools(store: Store, llm: BudgetedLLM, s: Settings, notify=None) -> dic
              _obj({"activar": {"type": "boolean"}, "motivo": STR}), kill),
         Tool("ludus_auditoria", "Auditoría", "Últimas entradas del registro inmutable y si la cadena verifica.",
              _obj({"limite": {"type": "integer"}}), auditoria, True),
+        Tool("ludus_bots", "Bots", "Los personajes como Bots que trabajan para su dueño: trabajo, estado (libre, "
+             "trabajando, en cola), gasto de NaN de hoy contra su tope y su cuenta de Deprocast. Con persona_id, uno "
+             "solo y el gasto de su cuenta en Deprocast.", _obj(pid), bots_, True),
+        Tool("ludus_bot_mensajes", "Chat de un Bot", "Los mensajes del chat de un Bot (los tuyos, sus respuestas, "
+             "las herramientas que usó, las tarjetas de opciones). Con despues=<id>, solo lo nuevo.",
+             _obj(pid | {"despues": {"type": "integer"}, "limite": {"type": "integer"}}, ["persona_id"]), bot_mensajes, True),
+        Tool("ludus_bot_hablar", "Hablarle a un Bot", "Le escribe a un Bot como su dueño y espera la respuesta. "
+             "Trabaja con sus herramientas (memoria en Deprocast, otros Bots, leer la web, proponer publicaciones "
+             "que pasan por la gobernanza). Gasta créditos de NaN de su tope.",
+             _obj(pid | {"texto": STR, "agente": STR}, ["persona_id", "texto"]), bot_hablar),
+        Tool("ludus_bot_elegir", "Elegir en una tarjeta", "Contesta una tarjeta de opciones de un Bot y espera lo que sigue.",
+             _obj(pid | {"mensaje_id": {"type": "integer"}, "opcion": STR, "agente": STR},
+                  ["persona_id", "mensaje_id", "opcion"]), bot_elegir),
+        Tool("ludus_bot_detener", "Detener un Bot", "Cancela lo que tiene en cola y frena lo que está haciendo.",
+             _obj(pid, ["persona_id"]), bot_detener),
+        Tool("ludus_bot_crear_cuenta", "Crear la cuenta de Deprocast de un Bot",
+             "Da de alta su cuenta de Deprocast desde la del dueño (o rota su token si ya existe), con su tope "
+             "(bot.tope_deprocast). El token queda cifrado en Ludus y nunca se muestra.",
+             _obj(pid, ["persona_id"]), bot_cuenta),
     ]
     return {t.name: t for t in tools}
 

@@ -10,7 +10,7 @@ La versión viva está en el panel, en la vista **Plan**, en `GET /plan` y en la
 flowchart LR
     F1["I · Cimientos<br/>hecho"] --> F2["II · Puertas<br/>hecho"]
     F2 --> F3["III · Llaves<br/>en curso · te toca a vos"]
-    F3 --> F4["IV · Memoria<br/>en curso"]
+    F3 --> F4["IV · Memoria y trabajo<br/>en curso"]
     F4 --> F5["V · Oídos y rutina"]
     F5 --> F6["VI · Cuerpo y casa"]
     classDef done fill:#2e7d55,color:#fff,stroke:#2e7d55
@@ -24,7 +24,7 @@ flowchart LR
 | I · Cimientos | Personajes con trasfondo, tubería borrador → reglas → auditor → gobernanza, auditoría encadenada, panel y MCP. | hecho |
 | II · Puertas | Drivers por API oficial en once redes, matriz de conexiones y guía paso a paso. Más el Computer: un navegador en tu máquina para lo que no tiene API (LinkedIn), con aprobación en cada envío ([COMPUTER.md](COMPUTER.md)). | hecho |
 | III · Llaves | Crear las cuentas, declarar la ficción en cada bio, sacar los tokens y cargarlos en Vercel. Probar cada puerta. | vos |
-| IV · Memoria | Hecho: cada personaje con su cuenta en Deprocast y su tope diario; publicaciones y lecciones van a su corpus y su perfil vivo vuelve al escritor ([MEMORIA.md](MEMORIA.md)). Falta: Postgres persistente (Neon o Supabase), bóveda cifrada y renovación automática de tokens. | Vos (cuentas) y Ludus |
+| IV · Memoria y trabajo | Hecho: cada personaje con su cuenta en Deprocast y su tope diario; publicaciones y lecciones van a su corpus y su perfil vivo vuelve al escritor ([MEMORIA.md](MEMORIA.md)). Los personajes son Bots que trabajan para vos: chat, cola, loop con la API directa de NaN topeada por Bot, Bot a Bot, tarjetas y alta automática de su cuenta de Deprocast ([BOTS.md](BOTS.md)). Sigue: archivos y shell por Bot, rutinas, aprobaciones con reglas, un Computer por Bot y la app de escritorio. Falta: Postgres persistente (Neon o Supabase), bóveda cifrada y renovación automática de tokens. | Vos (cuentas) y Ludus |
 | V · Oídos y rutina | Leer menciones y respuestas, calendario por personaje y cron que encargue solo. | Ludus |
 | VI · Cuerpo y casa | Vídeo (Reels, TikTok, YouTube) e integración en Deprocast junto a la Academia, la Fragua y el Panteón [L]. | Ludus |
 

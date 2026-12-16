@@ -99,7 +99,8 @@ def test_sin_cuenta_no_toca_deprocast(tmp_path, monkeypatch):
     c.post(f"/reviews/{d['id']}/decision", json={"decision": "reject", "feedback": "no"})
     assert fake.calls == []
     m = c.get("/personas/galturn/memoria").json()
-    assert m["conectada"] is False and len(m["pasos"]) == 5
+    assert m["conectada"] is False and len(m["pasos"]) == 8  # 3 del alta automática + 5 a mano
+    assert "cuentas" in m["pasos"][0] and m["automatica"] is None
     assert c.post("/personas/galturn/memoria/sincronizar").status_code == 409
 
 

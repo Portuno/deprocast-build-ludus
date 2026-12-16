@@ -114,7 +114,7 @@ Cada personaje se describe en su ficha (`tenants/*.json`) con estos campos: `epi
 
 ## MCP: Ludus para otros agentes
 
-Ludus es un servidor MCP (transporte Streamable HTTP) en `POST /mcp`. Tiene 19 herramientas: `ludus_estado`, `ludus_plan`, `ludus_listar_personajes`, `ludus_ver_personaje`, `ludus_guardar_personaje`, `ludus_sincronizar_personajes`, `ludus_cambiar_modo`, `ludus_diario`, `ludus_conexiones`, `ludus_probar_conexion`, `ludus_memoria`, `ludus_sincronizar_memoria`, `ludus_encargar`, `ludus_listar_borradores`, `ludus_decidir`, `ludus_marcar_publicado`, `ludus_retirar`, `ludus_kill_switch` y `ludus_auditoria`.
+Ludus es un servidor MCP (transporte Streamable HTTP) en `POST /mcp`. Tiene 25 herramientas: `ludus_estado`, `ludus_plan`, `ludus_listar_personajes`, `ludus_ver_personaje`, `ludus_guardar_personaje`, `ludus_sincronizar_personajes`, `ludus_cambiar_modo`, `ludus_diario`, `ludus_conexiones`, `ludus_probar_conexion`, `ludus_memoria`, `ludus_sincronizar_memoria`, `ludus_encargar`, `ludus_listar_borradores`, `ludus_decidir`, `ludus_marcar_publicado`, `ludus_retirar`, `ludus_kill_switch`, `ludus_auditoria`, y las de los Bots: `ludus_bots`, `ludus_bot_mensajes`, `ludus_bot_hablar`, `ludus_bot_elegir`, `ludus_bot_detener` y `ludus_bot_crear_cuenta`.
 
 ```bash
 claude mcp add --transport http ludus https://TU-DOMINIO/mcp --header "Authorization: Bearer TU_TOKEN"
@@ -172,6 +172,17 @@ Arquitectura, política y uso: [COMPUTER.md](COMPUTER.md). `POST /drafts/{id}/pu
 
 Cada personaje tiene su propia cuenta en Deprocast, con su tope diario de tokens. Ahí entran sus publicaciones y cada decisión de su editor (aprobar, editar, rechazar, con el motivo). Su Mastropiero arma con eso un perfil vivo que el personaje lee antes de escribir, junto con sus recuerdos más nuevos (con el permiso `memoria` de su app, sin gastar tokens) y lo que su corpus tiene sobre la idea. Orienta su voz y sus temas, pero nunca es fuente de hechos. Si Deprocast no contesta, Ludus escribe sin memoria. Pasos y diagrama: [MEMORIA.md](MEMORIA.md).
 
+## Bots
+
+Los personajes también trabajan para vos. Cada uno es un Bot con su chat (vista **Bots**), su trabajo, una cola de tareas y herramientas: recordar y anotar en su memoria de Deprocast, consultar a su Mastropiero, preguntarle a otro Bot, mostrarte opciones, leer páginas públicas y proponer publicaciones, que pasan por la puerta de Ludus como cualquier otra.
+
+Gasta créditos de NaN Builders de dos bolsillos, cada uno con su tope:
+
+- **La API directa de NaN:** una clave universal (`LUDUS_NAN_API_KEY`), medida y topeada por Bot.
+- **Su propia cuenta de Deprocast:** se da de alta sola desde la tuya, con el permiso `cuentas`. Su token se guarda cifrado.
+
+Solo tus mensajes son instrucciones. Corre mejor en un servidor con base persistente (`deploy/servidor/`). Todo en [BOTS.md](BOTS.md).
+
 ## Plan
 
 La vista **Plan** (y `GET /plan`, y la herramienta MCP `ludus_plan`) muestra las seis fases y una lista viva de pendientes, separada en «te toca a vos» y «le toca a Ludus», calculada con el estado real. El diagrama está en [PLAN.md](PLAN.md).
@@ -200,6 +211,7 @@ El pie de foto lo escribe el personaje, con hasta 2200 caracteres y sin enlaces.
 - `GET /connections` y `GET /personas/{id}/connections`: muestran el registro de redes y el estado de cada puerta. `GET /connections/matrix` da la matriz completa. `GET /plan` da las fases y los pendientes. `POST /personas/{id}/connections/{canal}/check` prueba una credencial.
 - `POST /mcp`: servidor MCP. `GET /retratos/{clave}.svg`: retratos de los personajes.
 - `GET /personas/{id}/memoria`, `POST /personas/{id}/memoria/probar` y `POST /personas/{id}/memoria/sincronizar`: su memoria en Deprocast.
+- `GET /bots`, `GET /bots/{id}`, `GET|POST /bots/{id}/mensajes`, `POST /bots/{id}/opciones/{mensaje}`, `POST /bots/{id}/detener`, `POST /bots/{id}/cuenta` y `GET /bots/eventos` (SSE): los Bots ([BOTS.md](BOTS.md)).
 - `GET /personas/{id}/agreement`: devuelve el acuerdo entre auditor y humano y los tokens gastados hoy.
 - `POST /drafts/{id}/retract`: retira una publicación.
 - `POST /killswitch`, `GET /status`, `GET /audit`.

@@ -6,12 +6,12 @@ import os
 
 import httpx
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Request
-from fastapi.responses import HTMLResponse, JSONResponse, Response
+from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Request
+from fastapi.responses import HTMLResponse, JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel
 
 from . import dashboard as dashboard_page
-from . import cards, computer, connections, governance, mcp, memoria, personas, pipeline, plan, seed, telegram, vault
+from . import bots, cards, computer, connections, cuentas, governance, mcp, memoria, personas, pipeline, plan, seed, telegram, vault
 from .portraits import PORTRAITS
 from .config import Settings, get_settings, on_vercel
 from .db import PENDING, Store
@@ -30,7 +30,20 @@ class KillSwitch(BaseModel):
     actor: str = "operador"
 
 
-def create_app(store: Store | None = None, llm: LLM | None = None, s: Settings | None = None) -> FastAPI:
+class BotMessage(BaseModel):
+    texto: str
+    esperar: bool = False  # True: contesta con la respuesta (sirve en Vercel y para otros agentes)
+    actor: str = "operador"
+
+
+class BotChoice(BaseModel):
+    opcion: str
+    esperar: bool = False
+    actor: str = "operador"
+
+
+def create_app(store: Store | None = None, llm: LLM | None = None, s: Settings | None = None,
+               chat: bots.ChatFn | None = None) -> FastAPI:
     s = s or get_settings()
     store = store or Store(s.db_path)
     if llm is None:
@@ -38,8 +51,15 @@ def create_app(store: Store | None = None, llm: LLM | None = None, s: Settings |
     bllm = BudgetedLLM(llm, store)
     seed_if_empty(store, s)
     notify = telegram.make_notifier(s)
+    cuentas.install(store)
+    if chat is None:
+        nan_base, nan_key = bots.nan_settings(s)
+        chat = bots.NanChat(nan_base, nan_key) if nan_key else None
+    engine = bots.Bots(store, chat, bllm, s, notify)
+    engine.recover()  # lo que corría cuando se cortó: se avisa y no se repite
     app = FastAPI(title="Ludus", version=mcp.SERVER_INFO["version"])
-    mcp_tools = mcp.build_tools(store, bllm, s, notify)
+    app.state.bots = engine
+    mcp_tools = mcp.build_tools(store, bllm, s, notify, engine=engine)
     mcp_token = os.environ.get("LUDUS_MCP_TOKEN") or s.admin_token
 
     def admin(authorization: str = Header(default="")) -> None:
@@ -221,6 +241,76 @@ def create_app(store: Store | None = None, llm: LLM | None = None, s: Settings |
     @app.get("/computer", dependencies=[Depends(admin)])
     def computer_sites():
         return computer.describe()
+
+    # ---------- Bots: los personajes que trabajan para vos ----------
+    def _bot_error(e: Exception):
+        raise HTTPException(409 if isinstance(e, (bots.BotError, cuentas.CuentaError)) else 400, str(e))
+
+    @app.get("/bots", dependencies=[Depends(admin)])
+    async def list_bots(deprocast: bool = False):
+        prim = engine.primary()
+        return {"bots": [await engine.summary(p, con_deprocast=deprocast) for p in engine.roster()],
+                "primario": prim.id if prim else None,
+                "listo": {"nan": engine.chat is not None, "modelo": engine.modelo, "cuentas": cuentas.ready(),
+                          "kill_switch": store.killed(),
+                          # En Vercel no hay trabajo después de la respuesta: el panel espera la respuesta en el pedido.
+                          "esperar": on_vercel()}}
+
+    @app.get("/bots/eventos", dependencies=[Depends(admin)])
+    async def bot_events():
+        """En vivo (SSE): mensajes nuevos y en qué anda cada Bot. Se lee con fetch (lleva el token)."""
+        return StreamingResponse(engine.bus.stream(), media_type="text/event-stream",
+                                 headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
+
+    @app.get("/bots/{pid}", dependencies=[Depends(admin)])
+    async def get_bot(pid: str):
+        p = store.get_persona(pid) or _404()
+        return await engine.summary(p, con_deprocast=True)
+
+    @app.get("/bots/{pid}/mensajes", dependencies=[Depends(admin)])
+    def bot_messages(pid: str, despues: int = 0, limite: int = 200):
+        store.get_persona(pid) or _404()
+        return {"mensajes": engine.messages(pid, after=despues, limit=max(1, min(limite, 500))), **engine.state_of(pid)}
+
+    @app.post("/bots/{pid}/mensajes", dependencies=[Depends(admin)])
+    async def bot_say(pid: str, body: BotMessage, tasks: BackgroundTasks):
+        store.get_persona(pid) or _404()
+        try:
+            if body.esperar:
+                return await engine.ask_and_wait(pid, body.texto, body.actor)
+            m = engine.post(pid, body.texto, body.actor)
+        except bots.BotError as e:
+            _bot_error(e)
+        tasks.add_task(engine.run, pid)
+        return {"mensaje": m}
+
+    @app.post("/bots/{pid}/opciones/{mid}", dependencies=[Depends(admin)])
+    async def bot_choose(pid: str, mid: int, body: BotChoice, tasks: BackgroundTasks):
+        store.get_persona(pid) or _404()
+        try:
+            m = engine.choose(pid, mid, body.opcion, body.actor)
+        except bots.BotError as e:
+            _bot_error(e)
+        if body.esperar:
+            await engine.run(pid)
+            return {"mensaje": m, "respuestas": [x for x in engine.messages(pid, after=m["id"])
+                                                 if x["rol"] in (bots.BOT, bots.CARD, bots.SYSTEM)]}
+        tasks.add_task(engine.run, pid)
+        return {"mensaje": m}
+
+    @app.post("/bots/{pid}/detener", dependencies=[Depends(admin)])
+    def bot_stop(pid: str):
+        store.get_persona(pid) or _404()
+        return engine.stop(pid)
+
+    @app.post("/bots/{pid}/cuenta", dependencies=[Depends(admin)])
+    async def bot_account(pid: str):
+        """Alta (o rotación del token) de su cuenta de Deprocast, desde la tuya (permiso «cuentas»)."""
+        p = store.get_persona(pid) or _404()
+        try:
+            return await cuentas.provision(store, p)
+        except cuentas.CuentaError as e:
+            _bot_error(e)
 
     # ---------- control ----------
     @app.post("/killswitch", dependencies=[Depends(admin)])

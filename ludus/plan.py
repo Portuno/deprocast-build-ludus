@@ -6,7 +6,7 @@ persona que maneja Ludus, «ludus» es trabajo de código.
 """
 from __future__ import annotations
 
-from . import connections, governance, memoria
+from . import bots, connections, cuentas, governance, memoria
 from .config import Settings, on_vercel
 from .db import PENDING, Store
 from .models import Mode
@@ -22,10 +22,14 @@ FASES: list[dict] = [
     {"n": 3, "nombre": "Llaves", "estado": "en curso",
      "que": "Crear las cuentas de cada personaje, declarar la ficción en cada bio, sacar los tokens y "
             "cargarlos en Vercel. Probar cada puerta desde el panel. Es la fase de la persona, no del código."},
-    {"n": 4, "nombre": "Memoria", "estado": "en curso",
+    {"n": 4, "nombre": "Memoria y trabajo", "estado": "en curso",
      "que": "Cada personaje con su cuenta en Deprocast y su tope diario de tokens: ahí entran sus publicaciones "
             "y cada decisión de su editor, y su Mastropiero arma el perfil vivo que lee antes de escribir "
-            "(hecho; ver MEMORIA.md). Falta: base persistente para Ludus (Postgres en Neon o Supabase) para que "
+            "(hecho; ver MEMORIA.md). Los personajes también son Bots que trabajan para vos: chat, cola, loop de "
+            "agente con la API directa de NaN y créditos topeados por Bot, Bot a Bot, tarjetas de opciones y alta "
+            "automática de su cuenta de Deprocast (hecho, versión web; ver BOTS.md). Sigue: archivos y shell en un "
+            "espacio de trabajo por Bot, rutinas, aprobaciones con reglas, un Computer por Bot y la app de escritorio. "
+            "Falta además: base persistente para Ludus (Postgres en Neon o Supabase) para que "
             "modos, borradores y auditoría sobrevivan a los reinicios de Vercel, bóveda cifrada y renovación "
             "automática de tokens (Instagram, Threads, LinkedIn, X)."},
     {"n": 5, "nombre": "Oídos y rutina", "estado": "pendiente",
@@ -53,6 +57,17 @@ def pendientes(store: Store, s: Settings, llm_real: bool) -> list[dict]:
     if not llm_real:
         out.append(_item("vos", 1, "Conectar el LLM real",
                          "Cargar LUDUS_LLM_BASE_URL y LUDUS_LLM_API_KEY (NaN Builders u otro compatible) y redeploy."))
+    if not bots.nan_settings(s)[1]:
+        out.append(_item("vos", 2, "Darles a los Bots la API de NaN",
+                         "Cargar LUDUS_NAN_API_KEY (Sensitive): la clave universal con la que trabajan todos los Bots. "
+                         "Cada uno gasta contra su propio tope (bot.tope_dia)."))
+    r = cuentas.ready()
+    if not (r["dueno"] and r["clave"]):
+        out.append(_item("vos", 3, "Alta automática de las cuentas de Deprocast de los Bots",
+                         " · ".join(x for x in [
+                             not r["dueno"] and f"En tu Deprocast: app «Ludus» con el permiso «cuentas» → {r['env_dueno']}",
+                             not r["clave"] and f"{r['env_clave']}: una frase al azar de 24+ caracteres (cifra sus tokens)",
+                         ] if x)))
     if store.killed():
         out.append(_item("vos", 1, "El kill switch está activado", "Nada se genera ni se publica hasta apagarlo en Sistema."))
     if on_vercel() and str(s.db_path).startswith("/tmp"):

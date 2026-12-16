@@ -83,6 +83,19 @@ class Chapter(BaseModel):
     text: str
 
 
+class BotConfig(BaseModel):
+    """El personaje como Bot que trabaja para el dueño (chat, herramientas, su cuenta de Deprocast)."""
+
+    activo: bool = True
+    primario: bool = False  # el que coordina y delega en los demás; si nadie lo es, el primero
+    trabajo: str = ""  # qué hace para vos, en una o dos frases (va a su prompt)
+    modelo: str = ""  # vacío = LUDUS_BOT_MODEL
+    # Créditos de NaN por la API directa (la clave universal de Ludus), medidos y topeados por Bot.
+    tope_dia: int = Field(default=150_000, ge=0)
+    # El tope de su cuenta de Deprocast (lo que gasta adentro: Mastropiero, sus agentes). Se fija en el alta.
+    tope_deprocast: int = Field(default=100_000, ge=0)
+
+
 class Persona(BaseModel):
     id: str = Field(pattern=r"^[a-z0-9_]+$")
     name: str
@@ -108,6 +121,7 @@ class Persona(BaseModel):
     deprocast_ref: str = ""  # su cuenta de Deprocast (memoria): LUDUS_SECRET_<REF> = {"base", "token"}; ver memoria.py
     email_ref: str = ""  # credencial del correo en el vault
     channels: dict[Channel, ChannelConfig] = Field(default_factory=dict)
+    bot: BotConfig = Field(default_factory=BotConfig)
 
 
 class Source(BaseModel):

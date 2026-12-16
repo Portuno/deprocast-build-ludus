@@ -16,6 +16,7 @@ El ciclo:
 
 Credencial (en la bóveda, nunca en la ficha): `deprocast_ref` → LUDUS_SECRET_<REF> =
   {"base": "https://<servidor>/u/<id>", "token": "dpc_…"}
+o, sin eso, la de su alta automática como Bot (ver cuentas.py): cifrada en la base de Ludus.
 """
 from __future__ import annotations
 
@@ -25,7 +26,7 @@ from datetime import datetime, timezone
 
 import httpx
 
-from . import vault
+from . import cuentas, vault
 from .db import Store
 from .models import Persona
 
@@ -51,16 +52,23 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
-def creds_for(p: Persona) -> dict | None:
+def manual_creds(p: Persona) -> dict | None:
+    """La credencial puesta a mano: deprocast_ref → LUDUS_SECRET_<REF> en la bóveda."""
     if not p.deprocast_ref:
         return None
     try:
         c = vault.resolve(p.deprocast_ref)
     except Exception:
         return None
-    if not str(c.get("base", "")).startswith("https://") and not str(c.get("base", "")).startswith("http://127.0.0.1"):
+    base = str(c.get("base", ""))
+    if not base.startswith("https://") and not base.startswith("http://127.0.0.1"):
         return None
     return c if c.get("token") else None
+
+
+def creds_for(p: Persona) -> dict | None:
+    """Su credencial: la manual gana; si no, la de su alta automática como Bot (cuentas.py)."""
+    return manual_creds(p) or cuentas.stored(p.id)
 
 
 class Deprocast:
@@ -145,9 +153,27 @@ RECUERDOS_MAX = 25  # los más nuevos que se le pasan al escribir
 
 
 def steps(p: Persona) -> list[str]:
+    """Cómo armarle la cuenta. Lo normal es el alta automática como Bot (cuentas.py); a mano queda de respaldo."""
+    r = cuentas.ready()
+    if r["dueno"] and r["clave"]:
+        return [f"Bots → {p.name} → «Crear su cuenta» (o se crea sola con su primer mensaje). Queda con su tope "
+                f"de {p.bot.tope_deprocast:,} tokens por día en Deprocast.".replace(",", ".")]
+    auto = []
+    if not r["dueno"]:
+        auto.append("En tu Deprocast (dueño) → «Apps conectadas»: nueva app «Ludus» con el permiso «cuentas». "
+                    f"En el servidor (Sensitive): {r['env_dueno']} = {{\"base\": \"https://<tu-servidor>\", \"token\": \"dpc_…\"}}")
+    if not r["clave"]:
+        auto.append(f"En el servidor (Sensitive): {r['env_clave']} = una frase al azar de 24+ caracteres "
+                    "(cifra los tokens de las cuentas de los Bots en la base de Ludus).")
+    auto.append(f"Bots → {p.name} → «Crear su cuenta». Se da de alta sola, con su tope y su token.")
+    return auto + manual_steps(p)
+
+
+def manual_steps(p: Persona) -> list[str]:
+    """El camino a mano (una invitación y una app en su cuenta), si no se usa el alta automática."""
     ref = p.deprocast_ref or f"{p.id}_deprocast"
     return [
-        f"En tu Deprocast (dueño), «Usuarios»: invitá una cuenta para {p.name}. Es su casa: su memoria, su corpus y su Mastropiero.",
+        f"A mano, en vez de lo anterior: en tu Deprocast (dueño), «Usuarios», invitá una cuenta para {p.name}. Es su casa: su memoria, su corpus y su Mastropiero.",
         "Ponele su tope diario de tokens (lo que puede gastar su memoria por día). Empezá bajo, por ejemplo 50.000.",
         f"Entrá como {p.name} → «Apps conectadas» → nueva app «Ludus» con permisos leer, cargar, mensaje y memoria (memoria: lee su perfil sin gastar tokens). Copiá el token dpc_… (se muestra una vez).",
         f'En Vercel (Sensitive): LUDUS_SECRET_{ref.upper()} = {{"base": "https://<tu-servidor>/u/<id-de-la-cuenta>", "token": "dpc_…"}}',
@@ -159,7 +185,7 @@ async def probe(store: Store, p: Persona) -> dict:
     """Comprueba la cuenta sin gastar tokens: quién es la app y qué permisos tiene."""
     creds = creds_for(p)
     if not creds:
-        return {"ok": False, "error": "sin credencial: falta deprocast_ref o su variable LUDUS_SECRET_…"}
+        return {"ok": False, "error": "sin cuenta: creala desde Bots («Crear su cuenta») o conectala a mano (deprocast_ref)"}
     try:
         yo = await Deprocast(creds).yo()
     except Exception as e:
@@ -177,6 +203,7 @@ async def probe(store: Store, p: Persona) -> dict:
 def status(store: Store, p: Persona) -> dict:
     st = load(store, p.id)
     return {"conectada": creds_for(p) is not None, "ref": p.deprocast_ref, "pasos": steps(p),
+            "automatica": cuentas.public(p.id),
             "env_var": f"LUDUS_SECRET_{p.deprocast_ref.upper()}" if p.deprocast_ref else "",
             "perfil": st.get("texto", ""), "actualizado": st.get("actualizado", ""),
             "pensando": st.get("desde") is not None, "ultimo_error": st.get("error", ""),
