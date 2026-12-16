@@ -142,7 +142,9 @@ def create_app(store: Store | None = None, llm: LLM | None = None, s: Settings |
 
     @app.get("/mcp/info", dependencies=[Depends(admin)])
     def mcp_info(request: Request):
-        return {"url": str(request.base_url).rstrip("/") + "/mcp", "auth": bool(mcp_token),
+        # Detrás de un proxy (NaN, Cloudflare) base_url puede salir en http: la dirección pública manda.
+        base = s.public_url or str(request.base_url)
+        return {"url": base.rstrip("/") + "/mcp", "auth": bool(mcp_token),
                 "tools": [{"name": t.name, "title": t.title, "description": t.description}
                           for t in mcp_tools.values()],
                 "puede_aprobar": os.environ.get("LUDUS_MCP_PUEDE_APROBAR") == "1"}
