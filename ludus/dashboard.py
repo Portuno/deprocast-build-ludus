@@ -34,7 +34,7 @@ HTML = r"""<!DOCTYPE html>
   button { cursor:pointer } button:hover:not(:disabled) { border-color:var(--faint) } button:disabled { opacity:.35; cursor:not-allowed }
   button.primary { background:var(--acc); border-color:var(--acc); color:#16130a; font-weight:600 }
   button.danger { border-color:var(--bad); color:var(--bad) } button.on.danger { background:var(--bad); color:#fff }
-  textarea { width:100%; min-height:90px; resize:vertical } input[type=text], input[type=url], textarea, select.full { width:100% }
+  textarea { width:100%; min-height:90px; resize:vertical } input[type=text], input[type=url], input[type=password], textarea, select.full { width:100% }
   h1, h2, h3 { font-family:var(--serif); font-weight:500; margin:0 } h2 { font-size:28px } h3 { font-size:20px }
   .lede { color:var(--muted); margin:6px 0 24px; max-width:640px }
   .muted { color:var(--muted) } .faint { color:var(--faint); font-size:13px }
@@ -148,6 +148,7 @@ HTML = r"""<!DOCTYPE html>
   .ficha .file button { padding:2px 7px; font-size:12px }
   dialog.nuevo { width:min(640px, 94vw); max-height:90vh; border:1px solid var(--line); border-radius:14px; background:var(--card); color:inherit; padding:18px 22px }
   dialog.nuevo::backdrop { background:rgba(0,0,0,.55) }
+  .gate .conectar { margin:12px 0 4px; padding:10px 12px; border:1px solid var(--line); border-radius:10px; background:rgba(255,255,255,.4) }
   .gate details.cfg { grid-column:1 / -1; margin-top:4px } .gate details.cfg .two { display:grid; grid-template-columns:1fr 1fr; gap:0 14px }
   pre.secret { background:var(--bg2); padding:8px 10px; border-radius:8px; font-size:12.5px; white-space:pre-wrap; overflow-wrap:anywhere }
   dialog.visor { width:min(860px, 92vw); max-height:86vh; border:1px solid var(--line); border-radius:14px; background:var(--card); color:inherit; padding:0 }
@@ -417,7 +418,7 @@ function tabPuertas(b, p, f) {
       el("div", {},
         el("div", { class: "row" }, el("label", { class: "row" }, en, "activa"), el("label", { class: "row" }, dis, "bio declarada"),
           g.handle ? el("span", { class: "muted", textContent: "@" + g.handle.replace(/^@/, "") }) : null),
-        el("div", { class: "faint", textContent: g.credential_ref ? `Credencial «${g.credential_ref}»: ${g.credential_present ? "presente" : "falta (variable " + g.env_var + ")"}` : "Sin credencial asignada" }),
+        el("div", { class: "faint", textContent: g.credential_ref ? `Credencial «${g.credential_ref}»: ${g.credential_present ? (g.credential_source === "panel" ? "guardada en Ludus (cifrada)" : "en el servidor") : "falta: cargala en «Editar» → Conectar"}` : "Sin credencial: cargala en «Configurar» → Conectar" }),
         rodajeInfo(f.rodaje && f.rodaje[g.channel]), res),
       test, puertaForm(p, g, cfg, f.rodaje && f.rodaje[g.channel])));
   }
@@ -452,7 +453,9 @@ function puertaForm(p, g, cfg, rod) {
   const envBox = el("pre", { class: "secret" });
   const paint = () => { envBox.textContent = f.via.value === "computer" ? "Por el Computer no hace falta credencial: el login lo hacés vos en la estación (takeover)."
     : `${envName()} = ${JSON.stringify(Object.fromEntries(Object.keys(g.secret_example || {}).map(k => [k, "…"])))}`; };
-  f.ref.oninput = paint; f.via.onchange = paint; paint();
+  const con = g.status === "api" ? conectarForm(p, g, f) : null;
+  f.ref.oninput = paint; f.via.onchange = () => { paint(); if (con) con.style.display = f.via.value === "computer" ? "none" : ""; }; paint();
+  if (con && f.via.value === "computer") con.style.display = "none";
   const msg = el("span", { class: "faint" });
   return el("details", { class: "cfg" }, el("summary", { class: "faint", textContent: cfg.handle || cfg.credential_ref ? "Editar" : "Configurar" }),
     el("div", { class: "two" },
@@ -465,7 +468,8 @@ function puertaForm(p, g, cfg, rod) {
         el("label", { class: "row faint" }, f.eti, rod.etiqueta)) : null),
     el("label", { class: "f", textContent: "Página del personaje (para el Computer)" }), f.page,
     el("label", { class: "f", textContent: "Tono en esta red (opcional)" }), f.tone,
-    el("label", { class: "f", textContent: "La llave va en el servidor, nunca acá: en NaN, variable de entorno «Sensitive» (la app se reinicia sola)" }), envBox,
+    con,
+    el("label", { class: "f", textContent: "O como variable del servidor (en NaN, «Sensitive»; gana sobre la del panel)" }), envBox,
     g.status === "api" ? el("p", { class: "faint" }, "Cómo sacar la llave: ", el("a", { href: "#/conexiones", textContent: "guía de Conexiones →" })) : null,
     el("div", { class: "row", style: { marginTop: "10px" } }, el("button", { class: "primary", textContent: "Guardar", onclick: async e => {
       e.target.disabled = true; msg.textContent = "";
@@ -478,6 +482,42 @@ function puertaForm(p, g, cfg, rod) {
         await api("/personas/" + p.id, { method: "PUT", body: JSON.stringify(np) });
         route();
       } catch (err) { msg.className = "bad"; msg.textContent = err.message; e.target.disabled = false; } } }), msg));
+}
+
+// «Conectar»: la llave se guarda cifrada en Ludus y nunca vuelve al panel (PUT /llaves/{ref}, solo escritura).
+function conectarForm(p, g, f) {
+  const campos = Object.keys(g.secret_example || {});
+  if (!campos.length) return null;
+  const oculto = k => /token|password|secret|key|webhook/.test(k);
+  const ins = Object.fromEntries(campos.map(k => [k, el("input", { type: oculto(k) ? "password" : "text", autocomplete: "off",
+    placeholder: oculto(k) ? (g.credential_present ? "(guardada: escribila de nuevo para cambiarla)" : "") : String(g.secret_example[k]) })]));
+  const msg = el("span", { class: "faint" });
+  const estado = g.credential_source === "servidor" ? "La llave está en una variable del servidor (esa gana)."
+    : g.credential_source === "panel" ? "Llave guardada en Ludus, cifrada." : "Todavía sin llave.";
+  const guardar = el("button", { class: "primary", textContent: "Guardar llave y probar", onclick: async () => {
+    const datos = Object.fromEntries(campos.map(k => [k, ins[k].value.trim()]).filter(([, v]) => v));
+    if (!datos || !Object.keys(datos).length) { msg.className = "bad"; msg.textContent = "Completá los campos."; return; }
+    const ref = f.ref.value.trim() || g.suggested_ref;
+    guardar.disabled = true; msg.className = "faint"; msg.textContent = "Guardando…";
+    try {
+      await api("/llaves/" + encodeURIComponent(ref), { method: "PUT", body: JSON.stringify({ datos }) });
+      for (const k of campos) ins[k].value = "";
+      const np = (await api("/personas/" + p.id)).persona;
+      const prev = np.channels[g.channel] || { enabled: false, profile_disclosed: false };
+      if (prev.credential_ref !== ref) { np.channels[g.channel] = { ...prev, credential_ref: ref }; await api("/personas/" + p.id, { method: "PUT", body: JSON.stringify(np) }); }
+      msg.textContent = "Guardada. Probando…";
+      const r = await api(`/personas/${p.id}/connections/${g.channel}/check`, { method: "POST" });
+      msg.className = r.ok ? "ok" : "bad"; msg.textContent = r.ok ? "Conectada como " + r.account : "Guardada, pero la red dijo: " + r.error;
+    } catch (e) { msg.className = "bad"; msg.textContent = e.message; }
+    guardar.disabled = false; } });
+  const borrar = g.credential_source === "panel" ? el("button", { textContent: "Borrar llave", onclick: async () => {
+    if (!confirm("¿Borrar la llave guardada? La red deja de publicar hasta que cargues otra.")) return;
+    try { await api("/llaves/" + encodeURIComponent(g.credential_ref), { method: "DELETE" }); route(); } catch (e) { alert(e.message); } } }) : null;
+  return el("div", { class: "conectar" },
+    el("label", { class: "f", textContent: "Conectar: la llave de la API (se guarda cifrada y nunca se vuelve a mostrar)" }),
+    el("p", { class: "faint", textContent: estado + " Contraseñas de inicio de sesión no: para eso, el login a mano en su Computer." }),
+    el("div", { class: "two" }, campos.map(k => el("div", {}, el("label", { class: "f", textContent: k }), ins[k]))),
+    el("div", { class: "row", style: { marginTop: "8px" } }, guardar, borrar, msg));
 }
 
 function tabDiario(b, p, f, drafts) {

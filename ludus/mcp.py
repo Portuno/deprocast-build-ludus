@@ -16,14 +16,14 @@ import os
 from dataclasses import dataclass
 from typing import Any, Awaitable, Callable
 
-from . import bots, computer, connections, cuentas, governance, memoria, permisos, personas, pipeline, plan
+from . import bots, computer, connections, cuentas, governance, llaves, memoria, permisos, personas, pipeline, plan
 from .config import Settings
 from .db import PENDING, SHADOWED, Store
 from .llm import BudgetedLLM, FakeLLM
 from .models import Channel, Decision, DecisionKind, Event, ManualPublication, Mode, MODE_STRICTNESS, Persona
 
 PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
-SERVER_INFO = {"name": "ludus", "title": "Ludus · personajes de Deprocast", "version": "0.9.0"}
+SERVER_INFO = {"name": "ludus", "title": "Ludus · personajes de Deprocast", "version": "0.10.0"}
 INSTRUCTIONS = (
     "Ludus es el edificio de Deprocast donde viven personajes de ficción declarados. "
     "Empieza con ludus_listar_personajes y ludus_ver_personaje. Para que un personaje escriba, "
@@ -36,6 +36,8 @@ INSTRUCTIONS = (
 # Las únicas rutas que a propósito no van por MCP, con el porqué.
 SIN_MCP: dict[str, str] = {
     "GET /computer/acceso": "da el token para manejar el Computer (y contestar «¿publico?»): solo el panel",
+    "PUT /llaves/{ref}": "los secretos de las redes los carga solo una persona, en el panel",
+    "DELETE /llaves/{ref}": "los secretos de las redes los maneja solo una persona, en el panel",
 }
 
 COVERAGE: dict[str, str] = {
@@ -83,6 +85,7 @@ COVERAGE: dict[str, str] = {
     "PUT /bots/{pid}/archivos/{ruta:path}": "ludus_bot_escribir_archivo",
     "DELETE /bots/{pid}/archivos/{ruta:path}": "ludus_bot_borrar_archivo",
     "GET /bots/{pid}/reglas": "ludus_bot_reglas",
+    "GET /llaves": "ludus_llaves",
     "POST /bots/{pid}/reglas": "ludus_bot_guardar_regla",
     "DELETE /bots/{pid}/reglas/{rid}": "ludus_bot_borrar_regla",
     "POST /bots/{pid}/permisos/{mid}": "ludus_bot_permiso",
@@ -330,6 +333,9 @@ def build_tools(store: Store, llm: BudgetedLLM, s: Settings, notify=None, engine
 
     # Permisos: por MCP solo se endurece. Aflojar (permitir, borrar una regla que pregunta o bloquea, aceptar un
     # pedido) es como aprobar un borrador: requiere LUDUS_MCP_PUEDE_APROBAR=1.
+    async def llaves_(a):
+        return {"llaves": llaves.listar()}
+
     async def bot_reglas(a):
         persona_or_fail(a["persona_id"])
         return {"reglas": eng().reglas.listar(a["persona_id"]), "defecto": permisos.DEFECTO}
@@ -468,6 +474,10 @@ def build_tools(store: Store, llm: BudgetedLLM, s: Settings, notify=None, engine
              bot_escribir_archivo),
         Tool("ludus_bot_borrar_archivo", "Borrar un archivo de un Bot", "Borra un archivo o carpeta de su carpeta de trabajo.",
              _obj(pid | {"ruta": STR}, ["persona_id", "ruta"]), bot_borrar_archivo),
+        Tool("ludus_llaves", "Llaves cargadas desde el panel",
+             "Qué credenciales de redes se cargaron cifradas en el panel (nombre, campos y fecha; nunca los valores). "
+             "Cargarlas o borrarlas lo hace solo una persona en el panel.",
+             _obj({}, []), llaves_, read_only=True),
         Tool("ludus_bot_reglas", "Reglas de permiso de un Bot",
              "Sus reglas (preguntar, permitir, bloquear) y qué pregunta por defecto antes de cada herramienta.",
              _obj(pid, ["persona_id"]), bot_reglas, read_only=True),

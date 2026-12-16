@@ -111,3 +111,50 @@ def test_la_ficha_y_el_bot_ven_su_rodaje(tmp_path, monkeypatch):
     assert r["fase"] == "presentacion" and r["dia"] == 1 and r["tope_posts"] == 1
     visto = asyncio.run(app.state.bots._t_ver_ludus(p, {}, 0))
     assert "Rodaje: bluesky: Presentación, día 1 de 7" in visto and "Tareas de esta fase" in visto
+
+
+def test_llaves_del_panel_cifradas_y_de_solo_escritura(tmp_path, monkeypatch):
+    from ludus import vault
+    monkeypatch.setenv("LUDUS_DB", str(tmp_path / "t.db"))
+    monkeypatch.setenv("LUDUS_ADMIN_TOKEN", "")
+    monkeypatch.setenv("LUDUS_CLAVE_BOVEDA", "una-frase-larga-para-la-boveda-de-prueba")
+    monkeypatch.delenv("LUDUS_SECRET_GALTURN_BLUESKY", raising=False)
+    store = Store(tmp_path / "t.db")
+    p = persona(bluesky=ChannelConfig(enabled=True, profile_disclosed=True, credential_ref="galturn_bluesky"))
+    store.upsert_persona(p)
+    c = TestClient(create_app(store=store, llm=FakeLLM(), s=get_settings()))
+    secreto = "abcd-efgh-ijkl-mnop"
+    r = c.put("/llaves/galturn_bluesky", json={"datos": {"identifier": "galturn.bsky.social", "app_password": secreto}})
+    assert r.status_code == 200 and r.json()["campos"] == ["app_password", "identifier"]
+    # nunca sale: ni en la lista, ni en la ficha, ni en la auditoría, ni en la base en claro
+    todo = c.get("/llaves").text + c.get("/personas/galturn").text + c.get("/audit").text
+    assert secreto not in todo
+    assert secreto not in (tmp_path / "t.db").read_bytes().decode("latin-1")
+    assert vault.resolve("galturn_bluesky")["app_password"] == secreto
+    g = next(x for x in c.get("/personas/galturn").json()["connections"] if x["channel"] == "bluesky")
+    assert g["credential_present"] and g["credential_source"] == "panel"
+    # la variable del servidor gana
+    monkeypatch.setenv("LUDUS_SECRET_GALTURN_BLUESKY", '{"identifier": "otro", "app_password": "x"}')
+    assert vault.resolve("galturn_bluesky")["identifier"] == "otro"
+    assert c.get("/llaves").json()["llaves"][0]["pisada_por_variable"]
+    # la del dueño no se carga por acá, ni refs raras
+    assert c.put("/llaves/deprocast_dueno", json={"datos": {"token": "dpc_x"}}).status_code == 409
+    assert c.put("/llaves/../x", json={"datos": {"a": "b"}}).status_code in (404, 409)
+    assert c.put("/llaves/Mayus", json={"datos": {"a": "b"}}).status_code == 409
+    assert c.delete("/llaves/galturn_bluesky").json()["ok"]
+    monkeypatch.delenv("LUDUS_SECRET_GALTURN_BLUESKY")
+    try:
+        vault.resolve("galturn_bluesky"); assert False
+    except vault.MissingCredential:
+        pass
+
+
+def test_sin_clave_no_guarda_llaves(tmp_path, monkeypatch):
+    monkeypatch.setenv("LUDUS_DB", str(tmp_path / "t.db"))
+    monkeypatch.setenv("LUDUS_ADMIN_TOKEN", "")
+    monkeypatch.delenv("LUDUS_CLAVE_BOVEDA", raising=False)
+    monkeypatch.delenv("LUDUS_SECRET_DEPROCAST_DUENO", raising=False)
+    store = Store(tmp_path / "t.db")
+    c = TestClient(create_app(store=store, llm=FakeLLM(), s=get_settings()))
+    r = c.put("/llaves/galturn_x", json={"datos": {"access_token": "t"}})
+    assert r.status_code == 409 and "LUDUS_CLAVE_BOVEDA" in r.json()["detail"]

@@ -193,10 +193,18 @@ Todo desde el panel, sin tocar JSON:
 2. **Su memoria:** Bots → su ficha → «Crear su cuenta». Ludus le abre su cuenta de Deprocast desde la tuya y guarda el
    token cifrado. Si ya tiene una, en su expediente → Memoria → «conectarla a mano» le ponés el `deprocast_ref`.
 3. **Sus redes:** su expediente → Puertas → «Configurar» en cada red: usuario, nombre de la credencial, si publica por
-   API o por el Computer, y su tope diario. El panel te muestra la variable que tenés que cargar en el servidor
-   (`LUDUS_SECRET_<REF>`) y la forma del JSON. La llave nunca se escribe en el panel. Cuando la bio declare la
+   API o por el Computer, su tope diario y la fecha de alta de la cuenta (para el rodaje). Cuando la bio declare la
    ficción, marcás «bio declarada» y la activás.
-4. **Su ficha completa:** expediente → Ficha y fuentes. El JSON se edita y se guarda ahí (el modo no: ese tiene su
+4. **Conectarla:**
+   - **Por API** (X, Bluesky, Threads, Instagram, Facebook, Reddit, Mastodon, Telegram, Discord, foros): en
+     «Conectar» pegás la llave (los campos de cada red) y «Guardar llave y probar». Se guarda cifrada en la base de
+     Ludus (con `LUDUS_CLAVE_BOVEDA` o la clave derivada de tu cuenta de Deprocast) y nunca se vuelve a mostrar: ni
+     el panel, ni la API, ni el MCP, ni la auditoría. Cargarla o borrarla es solo del panel. Si preferís, sigue
+     valiendo la variable del servidor `LUDUS_SECRET_<REF>`, que gana sobre la del panel.
+   - **Por el Computer** (LinkedIn): abrís «Su Computer», entrás al sitio e iniciás sesión vos (usuario, contraseña,
+     2FA). La sesión queda en el perfil de su navegador, en `/data`. Ludus nunca guarda contraseñas.
+   - Cómo sacar la llave de cada red: Conexiones → la celda → pasos y reglas de la red.
+5. **Su ficha completa:** expediente → Ficha y fuentes. El JSON se edita y se guarda ahí (el modo no: ese tiene su
    control) y se descarga como respaldo.
 
 Todo queda en la base de Ludus: en NaN, en el disco `/data`, que sobrevive a reinicios y actualizaciones. `tenants/`
@@ -330,10 +338,12 @@ Sirve para mirar, no para trabajar.
   `GET …?descargar=true` lo baja).
 - `GET|POST /bots/{id}/reglas`, `DELETE /bots/{id}/reglas/{regla}`: sus permisos.
   `POST /bots/{id}/permisos/{mensaje}` `{decision: una_vez | siempre | negar, esperar}`: contestar una tarjeta de permiso.
+- `GET /llaves`: las llaves cargadas en el panel (nombre, campos, fecha; nunca valores). `PUT /llaves/{ref} {datos}` y
+  `DELETE /llaves/{ref}`: cargarla o borrarla (solo el panel; no van por MCP). `GET /personas/{id}` trae `rodaje` por red.
 - MCP: `ludus_bots`, `ludus_bot_mensajes`, `ludus_bot_hablar`, `ludus_bot_elegir`, `ludus_bot_detener`,
   `ludus_bot_crear_cuenta`, `ludus_bot_rutinas`, `ludus_bot_guardar_rutina`, `ludus_bot_borrar_rutina`,
   `ludus_bot_probar_rutina`, `ludus_bot_archivos`, `ludus_bot_escribir_archivo`, `ludus_bot_borrar_archivo`,
-  `ludus_bot_reglas`, `ludus_bot_guardar_regla`, `ludus_bot_borrar_regla` y `ludus_bot_permiso`. Por MCP los permisos
+  `ludus_bot_reglas`, `ludus_bot_guardar_regla`, `ludus_bot_borrar_regla`, `ludus_bot_permiso` y `ludus_llaves`. Por MCP los permisos
   solo se endurecen: sin `LUDUS_MCP_PUEDE_APROBAR=1`, un agente puede crear reglas de preguntar o bloquear y negar
   tarjetas, pero no permitir.
 

@@ -24,6 +24,8 @@ Para sumar una red:
 
 No se usan navegadores antidetect, proxies para esquivar detección ni scraping de sesiones.
 
+Llaves cargadas desde el panel (`ludus/llaves.py`): cifradas con `cuentas._fernet`, de solo escritura (la API, el MCP y la auditoría solo ven nombre, campos y fecha). `PUT`/`DELETE /llaves/{ref}` van en `mcp.SIN_MCP`. `vault.resolve` las lee después de la variable del servidor y del archivo, que ganan. Contraseñas de login no: eso es el Computer.
+
 Rodaje y reglas de cada red (`ludus/rodaje.py`): son para cumplir las reglas de la red, nunca para esquivar su detección.
 Las fases y los topes los decide el código en `rules.check` (posteos y respuestas por separado, nunca más que `daily_limit`).
 Cada red lleva sus fuentes en `REDES`. Una red nueva entra con su `Red` (etiqueta, límites, prohibido, fuentes).

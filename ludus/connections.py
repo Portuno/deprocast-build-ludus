@@ -245,6 +245,7 @@ def _cell(p: Persona, ch: Channel) -> dict:
         "configured": cfg is not None, "enabled": bool(cfg and cfg.enabled),
         "handle": cfg.handle if cfg else "", "profile_disclosed": bool(cfg and cfg.profile_disclosed),
         "credential_ref": cfg.credential_ref if cfg else "", "credential_present": has_cred,
+        "credential_source": ("servidor" if vault.en_entorno(cfg.credential_ref) else "panel") if has_cred else "",
         "env_var": env_var(ref) if not (cfg and cfg.via == "computer") else "", "via": cfg.via if cfg else "api",
         "suggested_ref": suggested_ref(p, ch), "secret_example": c.secret_example,
         "state": state, "state_label": CELL_STATES[state],

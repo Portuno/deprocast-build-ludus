@@ -13,7 +13,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, Res
 from pydantic import BaseModel
 
 from . import dashboard as dashboard_page
-from . import archivos, bots, cards, computer, connections, cuentas, estacion, rodaje, governance, mcp, memoria, permisos, personas, pipeline, plan, seed, shell, telegram, vault
+from . import archivos, bots, cards, computer, connections, cuentas, estacion, llaves, rodaje, governance, mcp, memoria, permisos, personas, pipeline, plan, seed, shell, telegram, vault
 from .portraits import PORTRAITS
 from .config import Settings, get_settings, on_vercel
 from .db import PENDING, Store
@@ -43,6 +43,11 @@ class RoutineIn(BaseModel):
     cron: str | None = None  # 5 campos, en la zona horaria del personaje
     tarea: str | None = None
     activa: bool | None = None
+    actor: str = "operador"
+
+
+class LlaveIn(BaseModel):
+    datos: dict  # los campos de la llave (la forma de secret_example de cada red)
     actor: str = "operador"
 
 
@@ -83,6 +88,7 @@ def create_app(store: Store | None = None, llm: LLM | None = None, s: Settings |
     shell.no_volcable()  # un comando de la shell de un Bot no puede leer nuestras claves en /proc
     notify = telegram.make_notifier(s)
     cuentas.install(store)
+    llaves.install(store)
     if chat is None:
         nan_base, nan_key = bots.nan_settings(s)
         chat = bots.NanChat(nan_base, nan_key) if nan_key else None
@@ -545,6 +551,25 @@ def create_app(store: Store | None = None, llm: LLM | None = None, s: Settings |
                 "storage_ephemeral": str(s.db_path).startswith("/tmp"),
                 "computer_url": s.computer_url if s.computer_url.startswith("https://") else "",
                 "computer_integrado": station is not None}
+
+    @app.get("/llaves", dependencies=[Depends(admin)])
+    def keys_list():
+        """Las llaves cargadas desde el panel: nombre, campos y fecha. Nunca los valores."""
+        return {"llaves": llaves.listar(), "cifrado": cuentas._clave() is not None}
+
+    @app.put("/llaves/{ref}", dependencies=[Depends(admin)])
+    def key_put(ref: str, body: LlaveIn):
+        """Guarda (o reemplaza) una llave, cifrada. Solo el panel: no va por MCP."""
+        try:
+            return llaves.guardar(ref, body.datos, body.actor)
+        except llaves.LlaveError as e:
+            raise HTTPException(409, str(e))
+
+    @app.delete("/llaves/{ref}", dependencies=[Depends(admin)])
+    def key_delete(ref: str):
+        if not llaves.borrar(ref):
+            raise HTTPException(404, "no hay una llave guardada con ese nombre")
+        return {"ok": True}
 
     @app.get("/computer/acceso", dependencies=[Depends(admin)])
     def computer_access():
