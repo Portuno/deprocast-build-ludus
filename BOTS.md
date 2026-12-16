@@ -169,9 +169,27 @@ Quién las dispara depende de dónde corre Ludus:
   chat. No se repite sola: podría duplicar algo. Lo que estaba en cola sigue.
 - **Es un personaje de ficción operado con IA**, y si le preguntan, lo dice.
 
+## Crear un Bot y vincularlo
+
+Todo desde el panel, sin tocar JSON:
+
+1. **Crearlo:** Bots (o el Atrio) → «+ Nuevo Bot». Nombre, quién es, su trabajo, su voz y cómo declara que es ficción.
+   Nace en SHADOW y sin redes.
+2. **Su memoria:** Bots → su ficha → «Crear su cuenta». Ludus le abre su cuenta de Deprocast desde la tuya y guarda el
+   token cifrado. Si ya tiene una, en su expediente → Memoria → «conectarla a mano» le ponés el `deprocast_ref`.
+3. **Sus redes:** su expediente → Puertas → «Configurar» en cada red: usuario, nombre de la credencial, si publica por
+   API o por el Computer, y su tope diario. El panel te muestra la variable que tenés que cargar en el servidor
+   (`LUDUS_SECRET_<REF>`) y la forma del JSON. La llave nunca se escribe en el panel. Cuando la bio declare la
+   ficción, marcás «bio declarada» y la activás.
+4. **Su ficha completa:** expediente → Ficha y fuentes. El JSON se edita y se guarda ahí (el modo no: ese tiene su
+   control) y se descarga como respaldo.
+
+Todo queda en la base de Ludus: en NaN, en el disco `/data`, que sobrevive a reinicios y actualizaciones. `tenants/`
+sirve para cargar fichas desde archivos.
+
 ## Su ficha
 
-En `tenants/*.json`, cada personaje puede llevar:
+Cada personaje puede llevar:
 
 ```json
 "bot": {
@@ -187,8 +205,8 @@ En `tenants/*.json`, cada personaje puede llevar:
 - **Primario:** coordina y delega en los demás. Si ninguno lo es, el primero.
 - **Modelo:** vacío usa `LUDUS_BOT_MODEL` (`deepseek-v4-flash` por defecto).
 
-También se edita desde Bots → su ficha → «Su trabajo y sus topes». Lo permanente va en la ficha: una base efímera lo
-pierde al reiniciar.
+También se edita desde Bots → su ficha → «Su trabajo y sus topes», donde también se apaga el Bot. Se vuelve a
+prender desde su expediente («Activar su Bot»).
 
 ## Dónde corre
 
@@ -274,11 +292,10 @@ Sirve para mirar, no para trabajar.
 
 ## Lo que sigue
 
-1. **Crear Bots desde el panel** y vincularles memoria, conectores y redes sin tocar JSON.
-2. **Disparadores.** Rutinas que arrancan por un webhook o una mención, no solo por horario.
-3. **Shell en un contenedor aparte**, para darle más libertad sin compartir el de Ludus.
-4. **Un Computer por Bot.** Una pantalla y un perfil de navegador por Bot en la estación, en vivo, con takeover.
-5. **Más alcance.** Skills compartidos, disparadores por webhook, secretos que se completan en una página sin pasar por el
+1. **Disparadores.** Rutinas que arrancan por un webhook o una mención, no solo por horario.
+2. **Shell en un contenedor aparte**, para darle más libertad sin compartir el de Ludus.
+3. **Un Computer por Bot.** Una pantalla y un perfil de navegador por Bot en la estación, en vivo, con takeover.
+4. **Más alcance.** Skills compartidos, disparadores por webhook, secretos que se completan en una página sin pasar por el
    modelo, y Telegram.
-6. **Escritorio.** Una app (Tauri) que envuelve la misma web. Con tu permiso (por defecto, preguntando cada vez), los
+5. **Escritorio.** Una app (Tauri) que envuelve la misma web. Con tu permiso (por defecto, preguntando cada vez), los
    Bots usan tu propia compu.

@@ -106,6 +106,7 @@ HTML = r"""<!DOCTYPE html>
   .bots aside { display:flex; flex-direction:column; gap:4px; overflow:auto }
   .bots .ficha { overflow:auto }
   .botitem { display:flex; gap:10px; align-items:center; padding:8px; border-radius:12px; cursor:pointer; border:1px solid transparent; text-align:left; background:none; width:100% }
+  .botitem.nuevo { justify-content:center; border:1px dashed var(--line); color:var(--muted); margin-bottom:6px }
   .botitem:hover { border-color:var(--line) } .botitem.on { background:var(--card); border-color:color-mix(in srgb, var(--c) 45%, var(--line)) }
   .botitem .portrait { width:38px; height:50px; border-radius:8px } .botitem .portrait .glyph { font-size:18px }
   .botitem .who { min-width:0 } .botitem .who b { font-family:var(--serif); font-weight:500; font-size:16px; display:block }
@@ -145,6 +146,10 @@ HTML = r"""<!DOCTYPE html>
   .ficha .file { display:flex; justify-content:space-between; gap:8px; align-items:center; font-size:13px; border-top:1px solid var(--line); padding:5px 0 }
   .ficha .file a { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; cursor:pointer }
   .ficha .file button { padding:2px 7px; font-size:12px }
+  dialog.nuevo { width:min(640px, 94vw); max-height:90vh; border:1px solid var(--line); border-radius:14px; background:var(--card); color:inherit; padding:18px 22px }
+  dialog.nuevo::backdrop { background:rgba(0,0,0,.55) }
+  .gate details.cfg { grid-column:1 / -1; margin-top:4px } .gate details.cfg .two { display:grid; grid-template-columns:1fr 1fr; gap:0 14px }
+  pre.secret { background:var(--bg2); padding:8px 10px; border-radius:8px; font-size:12.5px; white-space:pre-wrap; overflow-wrap:anywhere }
   dialog.visor { width:min(860px, 92vw); max-height:86vh; border:1px solid var(--line); border-radius:14px; background:var(--card); color:inherit; padding:0 }
   dialog.visor::backdrop { background:rgba(0,0,0,.55) }
   dialog.visor header { display:flex; justify-content:space-between; gap:10px; align-items:center; padding:12px 16px; border-bottom:1px solid var(--line) }
@@ -252,7 +257,8 @@ async function viewAtrio(v) {
   let ps; try { ps = state.personas = await api("/personas"); } catch (e) { return v.append(fail(e)); }
   v.append(el("h2", { textContent: "Los personajes" }),
     el("p", { class: "lede", textContent: "Cada uno con su historia, su voz y sus puertas al mundo. Entrá a su expediente para leerlo, encargarle algo o ver qué escribió." }));
-  if (!ps.length) return v.append(el("p", { class: "empty", textContent: "No hay personajes. Sincronizá tenants/ desde Sistema." }));
+  v.append(el("button", { textContent: "+ Nuevo Bot", style: { marginBottom: "16px" }, onclick: nuevoBot }));
+  if (!ps.length) return v.append(el("p", { class: "empty", textContent: "No hay personajes: creá uno, o sincronizá tenants/ desde Sistema." }));
   v.append(el("div", { class: "grid" }, ps.map(p => el("a", { class: "card pcard", href: "#/p/" + p.id, "--c": color(p) },
     portrait(p),
     el("div", {}, el("div", { class: "name", textContent: p.name }), p.epithet ? el("div", { class: "epi", textContent: p.epithet }) : null,
@@ -275,7 +281,13 @@ async function viewPersona(v, pid, tab = "historia") {
     portrait(p, "big"),
     el("div", { class: "info" },
       el("h2", { textContent: p.name }), p.epithet ? el("div", { class: "epi", textContent: p.epithet }) : null,
-      el("div", { class: "row" }, modeBadge(p.mode), modeSel),
+      el("div", { class: "row" }, modeBadge(p.mode), modeSel,
+        p.bot && p.bot.activo ? el("a", { href: "#/bots/" + p.id, textContent: "Su Bot →" })
+          : el("button", { textContent: "Activar su Bot", onclick: async e => {
+              e.target.disabled = true;
+              try { const np = (await api("/personas/" + pid)).persona; np.bot = { ...np.bot, activo: true };
+                    await api("/personas/" + pid, { method: "PUT", body: JSON.stringify(np) }); location.hash = "#/bots/" + pid; }
+              catch (err) { alert(err.message); e.target.disabled = false; } } })),
       el("p", { class: "faint", textContent: MODE_HELP[p.mode] }),
       el("p", { textContent: p.summary || "" }),
       p.origin ? el("p", { class: "muted", textContent: "Origen · " + p.origin }) : null,
@@ -358,7 +370,23 @@ async function tabMemoria(b, p) {
         : el("p", { class: "muted", textContent: "Todavía no anotó nada: se llena con lo que su Mastropiero va aprendiendo de lo que publica y de tus decisiones." }),
     el("p", { class: "faint", textContent: "Lee los más nuevos antes de escribir. Orientan su voz; nunca son fuente de hechos." })));
   if (!m.conectada) b.append(el("div", { class: "card", style: { marginTop: "14px" } },
-    el("h3", { textContent: "Cómo armarle su cuenta" }), el("ol", {}, m.pasos.map(x => el("li", { class: "muted", textContent: x })))));
+    el("h3", { textContent: "Vincularle su memoria" }),
+    p.bot && p.bot.activo ? el("p", {}, el("b", { textContent: "Lo más fácil: " }), "en ", el("a", { href: "#/bots/" + p.id, textContent: "Bots → su ficha" }), " tocá «Crear su cuenta». Ludus le crea su cuenta de Deprocast desde la tuya y guarda el token cifrado.") : null,
+    el("details", {}, el("summary", { textContent: "O conectarla a mano (una cuenta que ya existe)" }),
+      el("ol", {}, m.pasos.map(x => el("li", { class: "muted", textContent: x }))), refForm(p))));
+}
+
+function refForm(p) {
+  const ref = el("input", { type: "text", value: p.deprocast_ref || "", placeholder: p.id.split("_").pop() + "_deprocast" });
+  const env = el("pre", { class: "secret" }), paint = () => { env.textContent = `LUDUS_SECRET_${(ref.value.trim() || ref.placeholder).toUpperCase()} = {"base": "https://…", "token": "…"}`; };
+  ref.oninput = paint; paint();
+  return el("div", {}, el("label", { class: "f", textContent: "Nombre de la credencial (deprocast_ref)" }), ref,
+    el("label", { class: "f", textContent: "Y en el servidor, como variable «Sensitive»:" }), env,
+    el("button", { class: "primary", textContent: "Guardar", style: { marginTop: "8px" }, onclick: async e => {
+      e.target.disabled = true;
+      try { const np = (await api("/personas/" + p.id)).persona; np.deprocast_ref = ref.value.trim() || ref.placeholder;
+            await api("/personas/" + p.id, { method: "PUT", body: JSON.stringify(np) }); route(); }
+      catch (err) { alert(err.message); e.target.disabled = false; } } }));
 }
 
 function tabPuertas(b, p, f) {
@@ -387,9 +415,45 @@ function tabPuertas(b, p, f) {
           g.handle ? el("span", { class: "muted", textContent: "@" + g.handle.replace(/^@/, "") }) : null),
         el("div", { class: "faint", textContent: g.credential_ref ? `Credencial «${g.credential_ref}»: ${g.credential_present ? "presente" : "falta (variable " + g.env_var + ")"}` : "Sin credencial asignada" }),
         res),
-      test));
+      test, puertaForm(p, g, cfg)));
   }
   b.append(box);
+}
+
+// Configurar una red sin tocar JSON. El secreto nunca pasa por acá: va en una variable del servidor.
+function puertaForm(p, g, cfg) {
+  const txt = (v, ph) => el("input", { type: "text", value: v || "", placeholder: ph || "" });
+  const f = { handle: txt(cfg.handle, "@usuario"), ref: txt(cfg.credential_ref, g.suggested_ref),
+    via: el("select", {}, el("option", { value: "api", textContent: "por API (driver de Ludus)" }), el("option", { value: "computer", textContent: "por el Computer (navegador, siempre supervisado)" })),
+    page: el("input", { type: "url", value: cfg.page_url || "", placeholder: "https://… (dónde empieza el Computer)" }),
+    lim: el("input", { type: "number", min: 0, max: 50, value: cfg.daily_limit ?? 3 }), tone: txt(cfg.tone, "más corto y directo que en otras redes…") };
+  f.via.value = cfg.via || "api";
+  const envName = () => "LUDUS_SECRET_" + (f.ref.value.trim() || g.suggested_ref).toUpperCase();
+  const envBox = el("pre", { class: "secret" });
+  const paint = () => { envBox.textContent = f.via.value === "computer" ? "Por el Computer no hace falta credencial: el login lo hacés vos en la estación (takeover)."
+    : `${envName()} = ${JSON.stringify(Object.fromEntries(Object.keys(g.secret_example || {}).map(k => [k, "…"])))}`; };
+  f.ref.oninput = paint; f.via.onchange = paint; paint();
+  const msg = el("span", { class: "faint" });
+  return el("details", { class: "cfg" }, el("summary", { class: "faint", textContent: cfg.handle || cfg.credential_ref ? "Editar" : "Configurar" }),
+    el("div", { class: "two" },
+      el("div", {}, el("label", { class: "f", textContent: "Usuario en la red" }), f.handle),
+      el("div", {}, el("label", { class: "f", textContent: "Nombre de su credencial" }), f.ref),
+      el("div", {}, el("label", { class: "f", textContent: "Cómo publica" }), f.via),
+      el("div", {}, el("label", { class: "f", textContent: "Máximo por día" }), f.lim)),
+    el("label", { class: "f", textContent: "Página del personaje (para el Computer)" }), f.page,
+    el("label", { class: "f", textContent: "Tono en esta red (opcional)" }), f.tone,
+    el("label", { class: "f", textContent: "La llave va en el servidor, nunca acá: en NaN, variable de entorno «Sensitive» (la app se reinicia sola)" }), envBox,
+    g.status === "api" ? el("p", { class: "faint" }, "Cómo sacar la llave: ", el("a", { href: "#/conexiones", textContent: "guía de Conexiones →" })) : null,
+    el("div", { class: "row", style: { marginTop: "10px" } }, el("button", { class: "primary", textContent: "Guardar", onclick: async e => {
+      e.target.disabled = true; msg.textContent = "";
+      try {
+        const np = (await api("/personas/" + p.id)).persona;
+        const prev = np.channels[g.channel] || { enabled: false, profile_disclosed: false };
+        np.channels[g.channel] = { ...prev, handle: f.handle.value.trim().replace(/^@/, ""), credential_ref: f.ref.value.trim() || g.suggested_ref,
+          via: f.via.value, page_url: f.page.value.trim(), daily_limit: Math.max(0, Number(f.lim.value) || 0), tone: f.tone.value.trim() };
+        await api("/personas/" + p.id, { method: "PUT", body: JSON.stringify(np) });
+        route();
+      } catch (err) { msg.className = "bad"; msg.textContent = err.message; e.target.disabled = false; } } }), msg));
 }
 
 function tabDiario(b, p, f, drafts) {
@@ -435,9 +499,69 @@ function tabFicha(b, p) {
     el("div", { class: "card" }, el("h3", { textContent: "Fuentes" }), p.sources.length ? el("ul", {}, p.sources.map(s => el("li", { class: "muted", textContent: s }))) : el("p", { class: "muted", textContent: "Sin fuentes anotadas." })),
     el("div", { class: "card" }, el("h3", { textContent: "Aspecto" }), el("p", { class: "muted", textContent: (p.appearance && p.appearance.description) || "Sin describir." })),
     el("div", { class: "card" }, el("h3", { textContent: "System Profile (Deprocast)" }), el("p", { class: "muted", style: { whiteSpace: "pre-wrap" }, textContent: p.lore || "Vacío." }))),
-    el("h3", { textContent: "Ficha completa", style: { margin: "22px 0 8px" } }),
-    el("p", { class: "faint", textContent: "Este JSON es el que vive en tenants/. Copialo ahí para que los cambios sobrevivan a un reinicio." }),
-    el("pre", { class: "code", textContent: JSON.stringify(p, null, 2) }));
+    el("h3", { textContent: "Ficha completa", style: { margin: "22px 0 8px" } }));
+  const ta = el("textarea", { class: "code", spellcheck: false, style: { minHeight: "420px", fontFamily: "ui-monospace, monospace", fontSize: "12.5px" } });
+  ta.value = JSON.stringify(p, null, 2);
+  const msg = el("span", { class: "faint" });
+  b.append(el("p", { class: "faint", textContent: "Se guarda en la base de Ludus (en NaN, en el disco /data). El modo no se cambia desde acá, y los secretos nunca van en la ficha: solo el nombre de la credencial. Descargala como respaldo o para tenants/." }),
+    ta, el("div", { class: "row", style: { marginTop: "10px" } },
+      el("button", { class: "primary", textContent: "Guardar ficha", onclick: async e => {
+        let np; try { np = JSON.parse(ta.value); } catch (err) { msg.className = "bad"; msg.textContent = "No es un JSON válido: " + err.message; return; }
+        if (np.id !== p.id) { msg.className = "bad"; msg.textContent = "El id no se cambia: creá otro Bot."; return; }
+        e.target.disabled = true;
+        try { await api("/personas/" + p.id, { method: "PUT", body: JSON.stringify(np) }); msg.className = "ok"; msg.textContent = "Guardada."; setTimeout(route, 600); }
+        catch (err) { msg.className = "bad"; msg.textContent = err.message; e.target.disabled = false; } } }),
+      el("button", { textContent: "Descargar JSON", onclick: () => {
+        const a = el("a", { href: URL.createObjectURL(new Blob([ta.value + "\n"], { type: "application/json" })), download: p.id + ".json" });
+        document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); } }), msg));
+}
+
+// Crear un personaje-Bot nuevo desde el panel. Entra en SHADOW y sin redes: después se le vinculan memoria y puertas.
+const slug = s => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 40);
+function nuevoBot() {
+  const txt = ph => el("input", { type: "text", placeholder: ph });
+  const f = { name: txt("Nombre del personaje"), id: txt("se arma solo"), epi: txt("«el cronista del puerto»"),
+    sum: el("textarea", { placeholder: "Quién es, en una o dos frases" }), voice: el("textarea", { placeholder: "Cómo habla: registro, ritmo, muletillas…" }),
+    trabajo: el("textarea", { placeholder: "Qué hace para vos, en una o dos frases" }),
+    tz: txt("America/Argentina/Buenos_Aires"), disc: el("textarea"), prim: el("input", { type: "checkbox" }) };
+  f.tz.value = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+  let idTocado = false;
+  f.id.oninput = () => { idTocado = true; };
+  f.name.oninput = () => { if (!idTocado) f.id.value = slug(f.name.value); f.disc.value = `${f.name.value.trim() || "Este personaje"} es un personaje de ficción operado con IA.`; };
+  f.name.oninput(); f.id.value = "";
+  const msg = el("p", { class: "bad" });
+  const dlg = el("dialog", { class: "nuevo" },
+    el("h3", { textContent: "Nuevo Bot" }),
+    el("p", { class: "faint", textContent: "Nace en SHADOW (no publica nada) y sin redes. Después le creás su cuenta de Deprocast y le configurás sus puertas." }),
+    el("label", { class: "f", textContent: "Nombre" }), f.name,
+    el("label", { class: "f", textContent: "Id (minúsculas, números y _; no se cambia después)" }), f.id,
+    el("label", { class: "f", textContent: "Epíteto (opcional)" }), f.epi,
+    el("label", { class: "f", textContent: "Quién es" }), f.sum,
+    el("label", { class: "f", textContent: "Su trabajo para vos" }), f.trabajo,
+    el("label", { class: "f", textContent: "Voz (opcional)" }), f.voice,
+    el("label", { class: "f", textContent: "Zona horaria" }), f.tz,
+    el("label", { class: "f", textContent: "Cómo declara que es ficción (va en cada respuesta si le preguntan)" }), f.disc,
+    el("label", { class: "f" }, f.prim, " Primario (coordina y delega en los demás)"),
+    msg,
+    el("div", { class: "row", style: { marginTop: "14px", justifyContent: "flex-end" } },
+      el("button", { textContent: "Cancelar", onclick: () => dlg.close() }),
+      el("button", { class: "primary", textContent: "Crear", onclick: async e => {
+        const id = f.id.value.trim() || slug(f.name.value), name = f.name.value.trim();
+        if (!name) return msg.textContent = "Ponele un nombre.";
+        if (!/^[a-z0-9_]+$/.test(id)) return msg.textContent = "El id solo lleva minúsculas, números y _.";
+        if (!f.disc.value.trim()) return msg.textContent = "Falta cómo declara que es ficción.";
+        e.target.disabled = true; msg.textContent = "";
+        try {
+          let existe = true; try { await api("/personas/" + id); } catch { existe = false; }
+          if (existe) throw new Error(`Ya hay un personaje con el id «${id}».`);
+          await api("/personas/" + id, { method: "PUT", body: JSON.stringify({ id, name, epithet: f.epi.value.trim(), summary: f.sum.value.trim(),
+            voice: f.voice.value.trim(), disclosure: f.disc.value.trim(), timezone: f.tz.value.trim() || "UTC",
+            sources: ["Creado desde el panel de Ludus"],
+            bot: { activo: true, primario: f.prim.checked, trabajo: f.trabajo.value.trim() } }) });
+          dlg.close(); location.hash = "#/bots/" + id;
+        } catch (err) { msg.textContent = err.message; e.target.disabled = false; } } })));
+  dlg.onclose = () => dlg.remove();
+  document.body.append(dlg); dlg.showModal(); f.name.focus();
 }
 
 /* ---------- Borradores ---------- */
@@ -654,14 +778,15 @@ function meter(used, cap) {
 }
 async function viewBots(v, pid) {
   let data; try { data = await api("/bots"); } catch (e) { return v.append(fail(e)); }
-  if (!data.bots.length) return v.append(el("h2", { textContent: "Bots" }), el("p", { class: "empty", textContent: "No hay personajes con el Bot activo (bot.activo en su ficha)." }));
+  if (!data.bots.length) return v.append(el("h2", { textContent: "Bots" }), el("p", { class: "empty", textContent: "No hay personajes con el Bot activo." }),
+    el("button", { class: "primary", textContent: "+ Nuevo Bot", onclick: nuevoBot }));
   const cur = data.bots.find(b => b.id === pid) || data.bots.find(b => b.primario) || data.bots[0];
   const asP = b => ({ name: b.nombre, appearance: b.apariencia });
   const warns = [];
   if (!data.listo.nan) warns.push("Falta la API de NaN: definí LUDUS_NAN_API_KEY en el servidor (Sensitive). Sin ella los Bots no contestan.");
   if (data.listo.kill_switch) warns.push("El kill switch está encendido: los Bots no trabajan.");
   if (!data.listo.cuentas.dueno || !data.listo.cuentas.clave) warns.push("Alta automática de cuentas de Deprocast: falta " + [!data.listo.cuentas.dueno && data.listo.cuentas.env_dueno, data.listo.cuentas.dueno && !data.listo.cuentas.clave && data.listo.cuentas.env_clave].filter(Boolean).join(" y ") + ". Mientras tanto, los Bots trabajan sin memoria.");
-  const side = el("aside", {}, data.bots.map(b => el("button", { class: "botitem" + (b.id === cur.id ? " on" : ""), "--c": color(asP(b)), onclick: () => { location.hash = "#/bots/" + b.id; } },
+  const side = el("aside", {}, el("button", { class: "botitem nuevo", textContent: "+ Nuevo Bot", onclick: nuevoBot }), data.bots.map(b => el("button", { class: "botitem" + (b.id === cur.id ? " on" : ""), "--c": color(asP(b)), onclick: () => { location.hash = "#/bots/" + b.id; } },
     portrait(asP(b)), el("span", { class: "who" }, el("b", { textContent: b.nombre }),
       el("small", {}, el("i", { class: "sdot " + b.estado, id: "sdot-" + b.id }), (b.primario ? "primario · " : "") + (b.trabajo || b.epiteto || ""))))));
   const log = el("div", { class: "chatlog", id: "chatlog" });
@@ -793,8 +918,8 @@ async function viewBots(v, pid) {
     let r; try { r = await api(`/bots/${cur.id}/reglas`); } catch (e) { return permBox.replaceChildren(fail(e)); }
     const f = { tipo: el("select", {}, Object.entries(TIPO_REGLA).map(([k, t]) => el("option", { value: k, textContent: t }))),
       herr: el("select", {}, el("option", { value: "*", textContent: "cualquier herramienta" }), r.herramientas.map(h => el("option", { value: h, textContent: h }))),
-      patron: el("input", { placeholder: "si contiene… (opcional; * comodín)", maxLength: 200 }),
-      texto: el("input", { placeholder: "en tus palabras (opcional)", maxLength: 300 }) };
+      patron: el("input", { type: "text", placeholder: "si contiene… (opcional; * comodín)", maxLength: 200 }),
+      texto: el("input", { type: "text", placeholder: "en tus palabras (opcional)", maxLength: 300 }) };
     const defs = Object.entries(r.defecto).filter(([k, v]) => v === "preguntar" && r.herramientas.includes(k)).map(([k]) => k);
     permBox.replaceChildren(
       el("h4", {}, el("span", { textContent: "Permisos" }), el("small", { class: "faint", textContent: `${r.reglas.length} ${r.reglas.length === 1 ? "regla" : "reglas"}` })),
@@ -884,18 +1009,22 @@ async function viewBots(v, pid) {
     const f = { trabajo: el("textarea", { value: cur.trabajo || "", placeholder: "Qué hace para vos, en una o dos frases" }),
       tope: el("input", { type: "number", min: 0, step: 10000, value: cur.gasto.tope_dia }),
       topeD: el("input", { type: "number", min: 0, step: 10000, value: 0 }),
-      prim: el("input", { type: "checkbox", checked: cur.primario }) };
-    api(`/personas/${cur.id}`).then(r => { f.topeD.value = r.persona.bot.tope_deprocast; f.prim.checked = !!r.persona.bot.primario; }).catch(() => {});
+      prim: el("input", { type: "checkbox", checked: cur.primario }), activo: el("input", { type: "checkbox", checked: true }),
+      modelo: el("input", { type: "text", placeholder: "vacío = el de Ludus (" + (cur.modelo || "LUDUS_BOT_MODEL") + ")" }) };
+    api(`/personas/${cur.id}`).then(r => { f.topeD.value = r.persona.bot.tope_deprocast; f.prim.checked = !!r.persona.bot.primario; f.modelo.value = r.persona.bot.modelo || ""; }).catch(() => {});
     return el("div", {}, el("label", { class: "f", textContent: "Trabajo" }), f.trabajo,
       el("label", { class: "f", textContent: "Tope de NaN por día (tokens, API directa)" }), f.tope,
       el("label", { class: "f", textContent: "Tope en Deprocast por día (se aplica al crear o rotar su cuenta)" }), f.topeD,
+      el("label", { class: "f", textContent: "Modelo de NaN (opcional)" }), f.modelo,
       el("label", { class: "f" }, f.prim, " Primario (coordina y delega en los demás)"),
-      el("p", { class: "faint", textContent: "Lo permanente va en su ficha de tenants/*.json (\"bot\": {…}): una base efímera lo pierde al reiniciar." }),
+      el("label", { class: "f", title: "Apagado, desaparece de Bots; se vuelve a prender desde su expediente → Ficha" }, f.activo, " Bot activo"),
       el("button", { class: "primary", textContent: "Guardar", style: { marginTop: "10px" }, onclick: async e => {
         e.target.disabled = true;
         try {
           const p = (await api(`/personas/${cur.id}`)).persona;
-          p.bot = { ...p.bot, trabajo: f.trabajo.value.trim(), tope_dia: Number(f.tope.value) || 0, tope_deprocast: Number(f.topeD.value) || 0, primario: f.prim.checked };
+          if (!f.activo.checked && !confirm(`¿Apagar el Bot de ${cur.nombre}? Deja de trabajar y sale de esta lista. El personaje y su chat quedan.`)) { e.target.disabled = false; return; }
+          p.bot = { ...p.bot, trabajo: f.trabajo.value.trim(), tope_dia: Number(f.tope.value) || 0, tope_deprocast: Number(f.topeD.value) || 0, primario: f.prim.checked,
+                    modelo: f.modelo.value.trim(), activo: f.activo.checked };
           await api(`/personas/${cur.id}`, { method: "PUT", body: JSON.stringify(p) });
           route();
         } catch (err) { alert(err.message); e.target.disabled = false; } } }));

@@ -431,3 +431,31 @@ def test_nanchat_reintenta_y_corta_bien():
     bad = bots.NanChat("https://api.nan.test/v1", "k", transport=httpx.MockTransport(lambda r: httpx.Response(401)))
     with pytest.raises(bots.BotError, match="clave de NaN"):
         asyncio.run(bad("m", [], []))
+
+
+def test_crear_bot_desde_el_panel_y_vincular_su_red(tmp_path, monkeypatch):
+    """Lo que hace «+ Nuevo Bot» y «Configurar» en Puertas: PUT de la ficha, sin secretos en ella."""
+    c, store, _, _ = make(tmp_path, monkeypatch, FakeNan(say("Acá estoy.")), owner=False)
+    monkeypatch.delenv("LUDUS_SECRET_PEREZ_BLUESKY", raising=False)
+    nuevo = {"id": "nandu_perez", "name": "Ñandú Pérez", "mode": "AUTONOMOUS", "summary": "Cronista del puerto",
+             "disclosure": "Ñandú Pérez es un personaje de ficción operado con IA.", "timezone": "America/Argentina/Buenos_Aires",
+             "bot": {"activo": True, "trabajo": "Me resume el puerto"}}
+    r = c.put("/personas/nandu_perez", json=nuevo)
+    assert r.status_code == 200, r.text
+    assert r.json()["mode"] == "SHADOW", "un personaje nuevo siempre nace en SHADOW"
+    assert "nandu_perez" in [b["id"] for b in c.get("/bots").json()["bots"]]
+    assert hablar(c, "Hola", "nandu_perez")["respuestas"][-1]["texto"] == "Acá estoy."
+    puerta = next(x for x in c.get("/personas/nandu_perez/connections").json() if x["channel"] == "bluesky")
+    assert puerta["suggested_ref"] == "perez_bluesky" and set(puerta["secret_example"]) == {"identifier", "app_password"}
+    p = c.get("/personas/nandu_perez").json()["persona"]
+    p["channels"]["bluesky"] = {"handle": "nandu.bsky.social", "credential_ref": "perez_bluesky", "enabled": True}
+    assert c.put("/personas/nandu_perez", json=p).status_code == 200
+    puerta = next(x for x in c.get("/personas/nandu_perez/connections").json() if x["channel"] == "bluesky")
+    assert puerta["state"] == "falta_credencial" and puerta["env_var"] == "LUDUS_SECRET_PEREZ_BLUESKY"
+    monkeypatch.setenv("LUDUS_SECRET_PEREZ_BLUESKY", json.dumps({"identifier": "nandu.bsky.social", "app_password": "abcd-efgh-ijkl-mnop"}))
+    puerta = next(x for x in c.get("/personas/nandu_perez/connections").json() if x["channel"] == "bluesky")
+    assert puerta["credential_present"] and puerta["state"] == "falta_bio"
+    assert "abcd-efgh" not in json.dumps(c.get("/personas/nandu_perez").json())
+    p["bot"]["activo"] = False
+    c.put("/personas/nandu_perez", json=p)
+    assert "nandu_perez" not in [b["id"] for b in c.get("/bots").json()["bots"]]
