@@ -329,10 +329,25 @@ def test_alta_de_cuenta_cifrada_sin_mostrar_el_token(tmp_path, monkeypatch):
     assert m["conectada"] is True and m["automatica"]["cuenta_id"] == 5
 
 
-def test_alta_sin_clave_o_sin_permiso_explica_y_no_filtra(tmp_path, monkeypatch):
+def test_sin_clave_propia_la_deriva_del_token_del_duenio(tmp_path, monkeypatch):
     c, store, _, _ = make(tmp_path, monkeypatch, FakeNan(), key=False)
-    r = c.post("/bots/galturn/cuenta")
-    assert r.status_code == 409 and "LUDUS_CLAVE_BOVEDA" in r.json()["detail"]
+    assert cuentas.ready()["clave_fuente"] == "derivada"
+    assert c.post("/bots/galturn/cuenta").status_code == 200
+    assert cuentas.stored("galturn")["token"] == BOT_TOKEN
+    row = store.conn.execute("SELECT token_cifrado FROM bot_cuentas").fetchone()[0]
+    assert BOT_TOKEN not in row and OWNER["token"] not in row
+    # Otro token de dueño: lo guardado deja de leerse y el Bot se vuelve a dar de alta (rota).
+    monkeypatch.setenv("LUDUS_SECRET_DEPROCAST_DUENO", json.dumps({**OWNER, "token": "dpc_" + "otro" * 10}))
+    assert cuentas.stored("galturn") is None
+    # Con LUDUS_CLAVE_BOVEDA, gana la propia.
+    monkeypatch.setenv("LUDUS_CLAVE_BOVEDA", "una frase larga para cifrar los tokens de prueba")
+    assert cuentas.ready()["clave_fuente"] == "propia"
+
+
+def test_alta_sin_permiso_explica_y_no_filtra(tmp_path, monkeypatch):
+    monkeypatch.setenv("LUDUS_SECRET_DEPROCAST_DUENO", json.dumps({**OWNER, "token": "dpc_corto"}))
+    monkeypatch.delenv("LUDUS_CLAVE_BOVEDA", raising=False)
+    assert cuentas.ready()["clave"] is False
     (tmp_path / "b").mkdir()
     c2, _, _, _ = make(tmp_path / "b", monkeypatch, FakeNan(), fake=FakeDeprocast(owner_status=403))
     r2 = c2.post("/bots/galturn/cuenta")

@@ -42,16 +42,19 @@ los precios de `deprocastweb/src/nan.ts`.
 1. En tu Deprocast → *Apps conectadas* → nueva app «Ludus» con el permiso **cuentas** (necesita deprocastweb con
    cuentas de Bot: `POST /api/apps/cuentas`).
 2. En el servidor de Ludus (Sensitive):
-   - `LUDUS_SECRET_DEPROCAST_DUENO = {"base": "https://<tu-deprocast>", "token": "dpc_…"}`
-   - `LUDUS_CLAVE_BOVEDA` = una frase al azar de 24+ caracteres.
+   `LUDUS_SECRET_DEPROCAST_DUENO = {"base": "https://<tu-deprocast>", "token": "dpc_…"}`. La base es la dirección de
+   tu Deprocast, sin `/api/apps/…`; el token va sin `Bearer` (Ludus arma ese encabezado).
 3. Listo: con su primer mensaje, o con «Crear su cuenta» en su ficha, cada Bot recibe su cuenta, con su tope y su token.
 
 Detalles:
 
-- El token de cada Bot se guarda **cifrado** (Fernet) en la base de Ludus. Sin `LUDUS_CLAVE_BOVEDA` no se da de alta
-  nada. Nunca aparece en respuestas, errores ni auditoría.
+- El token de cada Bot se guarda **cifrado** (Fernet) en la base de Ludus, nunca en claro, y no aparece en respuestas,
+  errores ni auditoría. La clave es `LUDUS_CLAVE_BOVEDA` si la definís (24+ caracteres). Si no, Ludus la saca del token
+  de tu app «cuentas» (HMAC-SHA256): no agrega riesgo, porque con ese token ya se pueden crear y rotar todas las
+  cuentas. El instalador del servidor genera una propia.
 - Pedirla de nuevo («Rotar su token») no duplica la cuenta: le da un token nuevo y el anterior deja de valer.
-- Si cambiás `LUDUS_CLAVE_BOVEDA`, los tokens guardados ya no se leen: rotá la cuenta de cada Bot.
+- Si cambia la clave (o el token de tu app, cuando la clave sale de ahí), los tokens guardados ya no se leen y cada Bot
+  se vuelve a dar de alta solo con su próximo mensaje (rota su token). También podés tocar «Rotar su token».
 - Una credencial puesta a mano (`deprocast_ref` + `LUDUS_SECRET_<REF>`, ver [MEMORIA.md](MEMORIA.md)) siempre gana.
 - La cuenta de Bot no tiene email ni contraseña: no entra por la pantalla de Deprocast, solo por su app.
 
@@ -150,10 +153,24 @@ Los Bots necesitan un proceso que siga vivo mientras trabajan y una base que no 
 cosas. Por eso Ludus completo (panel, API, MCP y Bots) tiene su despliegue en Docker, con la base en un volumen y un túnel
 HTTPS de Cloudflare, igual que la estación del Computer:
 
+En cualquier máquina con Docker (un VPS, una compu que quede prendida), desde el repo:
+
 ```bash
-cp deploy/servidor/.env.example deploy/servidor/.env   # y completalo
-docker compose -f deploy/servidor/compose.yml up -d --build
+./deploy/servidor/instalar.sh
 ```
+
+La primera vez genera solo el token del panel y la clave de la bóveda, te pide la API key de NaN y la app «cuentas»
+de Deprocast (sin mostrarlas en pantalla; acepta la dirección entera de la app y el token con o sin `Bearer`) y,
+opcionalmente, el token de un túnel de Cloudflare con nombre. Sin túnel con nombre levanta uno rápido y te muestra la
+dirección. Todo queda en `deploy/servidor/.env` (permisos 600, fuera de git). Después:
+
+- `./deploy/servidor/instalar.sh`: actualiza (después de un `git pull`) sin tocar las claves.
+- `./deploy/servidor/instalar.sh token`: el token para el botón «Token» del panel.
+- `./deploy/servidor/instalar.sh url`: la dirección del túnel.
+- `./deploy/servidor/instalar.sh claves`: volver a cargar las claves.
+
+La base, los chats y las carpetas de los Bots viven en el volumen `ludus-data`; las rutinas corren con el reloj
+interno.
 
 En Vercel los Bots también contestan: el panel espera la respuesta en el mismo pedido. Pero la base vive en `/tmp`, así
 que se pierden los chats y los tokens cifrados con cada reinicio.

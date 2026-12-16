@@ -55,8 +55,8 @@ El auditor y la gobernanza no cambian.
 
 ## Armarle la cuenta a un personaje
 
-**Lo normal ahora es el alta automática:** con una app tuya con el permiso `cuentas`, `LUDUS_SECRET_DEPROCAST_DUENO` y
-`LUDUS_CLAVE_BOVEDA`, la cuenta se crea sola desde Bots → su ficha → «Crear su cuenta», o con su primer mensaje. Queda con
+**Lo normal ahora es el alta automática:** con una app tuya con el permiso `cuentas`, `LUDUS_SECRET_DEPROCAST_DUENO` (y
+opcionalmente `LUDUS_CLAVE_BOVEDA`), la cuenta se crea sola desde Bots → su ficha → «Crear su cuenta», o con su primer mensaje. Queda con
 su tope (`bot.tope_deprocast`) y los cuatro permisos. Ver [BOTS.md](BOTS.md).
 
 A mano (la credencial manual gana sobre la automática):

@@ -6,9 +6,11 @@ de Deprocast. La cuenta se da de alta sola desde la cuenta del dueño, con una a
 permiso «cuentas» (deprocastweb, `POST /api/apps/cuentas`).
 
 - Credencial del dueño (bóveda): LUDUS_SECRET_DEPROCAST_DUENO = {"base": "https://<servidor>", "token": "dpc_…"}
-- Cada alta devuelve un token `dpc_…` de la cuenta del Bot. Se guarda **cifrado** en la base de
-  Ludus con LUDUS_CLAVE_BOVEDA (Fernet). Sin esa clave no se dan de alta cuentas: un token en claro
-  en la base no es aceptable.
+- Cada alta devuelve un token `dpc_…` de la cuenta del Bot. Se guarda **cifrado** (Fernet) en la base
+  de Ludus, nunca en claro. La clave es LUDUS_CLAVE_BOVEDA si existe; si no, sale del token del dueño
+  (HMAC-SHA256 con una etiqueta propia). Eso no agrega riesgo: quien tiene el token del dueño ya puede
+  crear y rotar las cuentas de todos los Bots. Si el token del dueño cambia, los guardados dejan de
+  leerse y el Bot vuelve a darse de alta solo (rota su token).
 - Una credencial manual (LUDUS_SECRET_<deprocast_ref>) siempre gana sobre la automática.
 - Pedir el alta de nuevo no duplica la cuenta: rota el token (el anterior deja de valer).
 
@@ -18,6 +20,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import hmac
 import json
 import os
 import re
@@ -59,13 +62,27 @@ def install(store: Store) -> None:
     _store = store
 
 
-def _fernet():
+_DERIVADA = b"ludus/boveda-bots/v1"
+
+
+def _clave() -> tuple[bytes, str] | None:
+    """Los 32 bytes de la clave y de dónde salen: «propia» (LUDUS_CLAVE_BOVEDA) o «derivada» (token del dueño)."""
     key = os.environ.get("LUDUS_CLAVE_BOVEDA", "")
-    if len(key) < 24:
+    if len(key) >= 24:
+        # Acepta cualquier frase larga: la clave sale de su SHA-256.
+        return hashlib.sha256(key.encode()).digest(), "propia"
+    owner = owner_creds()
+    if owner and len(str(owner["token"])) >= 24:
+        return hmac.new(str(owner["token"]).encode(), _DERIVADA, hashlib.sha256).digest(), "derivada"
+    return None
+
+
+def _fernet():
+    k = _clave()
+    if not k:
         return None
     from cryptography.fernet import Fernet
-    # Acepta cualquier frase larga: la clave de Fernet sale de su SHA-256.
-    return Fernet(base64.urlsafe_b64encode(hashlib.sha256(key.encode()).digest()))
+    return Fernet(base64.urlsafe_b64encode(k[0]))
 
 
 def _valid_base(base: str) -> bool:
@@ -82,7 +99,8 @@ def owner_creds() -> dict | None:
 
 def ready() -> dict:
     """Qué falta para el alta automática (sin revelar nada)."""
-    return {"dueno": owner_creds() is not None, "clave": _fernet() is not None,
+    k = _clave()
+    return {"dueno": owner_creds() is not None, "clave": k is not None, "clave_fuente": k[1] if k else None,
             "env_dueno": f"LUDUS_SECRET_{OWNER_REF.upper()}", "env_clave": "LUDUS_CLAVE_BOVEDA"}
 
 
@@ -127,8 +145,8 @@ async def provision(store: Store, p: Persona, actor: str = "operador") -> dict:
         raise CuentaError(f"falta la credencial de tu cuenta de Deprocast: LUDUS_SECRET_{OWNER_REF.upper()} "
                           "con una app tuya que tenga el permiso «cuentas»")
     if not f:
-        raise CuentaError("falta LUDUS_CLAVE_BOVEDA (24+ caracteres, Sensitive): sin ella los tokens de los Bots "
-                          "no se pueden guardar cifrados")
+        raise CuentaError("no hay con qué cifrar los tokens de los Bots: el token de tu app de Deprocast es muy corto. "
+                          "Definí LUDUS_CLAVE_BOVEDA (24+ caracteres, Sensitive)")
     body = {"ref": ref_for(p), "nombre": p.name, "tope_dia": p.bot.tope_deprocast, "permisos": PERMISOS}
     try:
         async with httpx.AsyncClient(timeout=TIMEOUT) as c:

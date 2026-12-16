@@ -181,7 +181,7 @@ Gasta créditos de NaN Builders de dos bolsillos, cada uno con su tope:
 - **La API directa de NaN:** una clave universal (`LUDUS_NAN_API_KEY`), medida y topeada por Bot.
 - **Su propia cuenta de Deprocast:** se da de alta sola desde la tuya, con el permiso `cuentas`. Su token se guarda cifrado.
 
-Solo tus mensajes son instrucciones. Corre mejor en un servidor con base persistente (`deploy/servidor/`). Todo en [BOTS.md](BOTS.md).
+Solo tus mensajes son instrucciones. Corre mejor en un servidor con base persistente: `./deploy/servidor/instalar.sh` lo deja andando con Docker y un túnel HTTPS. Todo en [BOTS.md](BOTS.md).
 
 ## Plan
 

@@ -51,7 +51,7 @@ No se usan navegadores antidetect, proxies para esquivar detección ni scraping 
 - Ninguna herramienta publica directo: publicar es `proponer_publicacion` → `pipeline.run_event`. Un Bot llamado por otro (`depth > 0`) no propone ni muestra opciones.
 - Kill switch, pausa y `bot.tope_dia` se chequean antes de cada llamada a NaN (`_guard`). Cada llamada se anota en `bot_llamadas`.
 - Lo que estaba `trabajando` al arrancar queda `interrumpido` y no se repite (`recover`).
-- Los tokens de las cuentas de Bot van cifrados con `LUDUS_CLAVE_BOVEDA`; nunca se devuelven ni se auditan. La credencial manual gana (`memoria.creds_for`).
+- Los tokens de las cuentas de Bot van cifrados con `LUDUS_CLAVE_BOVEDA` o, si falta, con una clave derivada del token del dueño (`cuentas._clave`); nunca se devuelven ni se auditan. La credencial manual gana (`memoria.creds_for`).
 - `leer_web` revisa que el host sea público en cada salto de redirección.
 - Archivos (`ludus/archivos.py`): cada Bot solo toca su carpeta. `Espacio._path` rechaza `..`, rutas absolutas, ocultos y enlaces; respetá los topes. Las descargas salen `text/plain` con `nosniff` y `sandbox`.
 - Rutinas (`ludus/rutinas.py`): las que propone un Bot nacen inactivas y solo el dueño las activa. Nada más seguido que `MIN_INTERVALO`. `tick` calcula la próxima antes de disparar (nunca se acumulan corridas) y saltea con kill switch o pausa.

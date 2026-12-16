@@ -66,7 +66,7 @@ def pendientes(store: Store, s: Settings, llm_real: bool) -> list[dict]:
         out.append(_item("vos", 3, "Alta automática de las cuentas de Deprocast de los Bots",
                          " · ".join(x for x in [
                              not r["dueno"] and f"En tu Deprocast: app «Ludus» con el permiso «cuentas» → {r['env_dueno']}",
-                             not r["clave"] and f"{r['env_clave']}: una frase al azar de 24+ caracteres (cifra sus tokens)",
+                             r["dueno"] and not r["clave"] and f"{r['env_clave']}: una frase al azar de 24+ caracteres (cifra sus tokens)",
                          ] if x)))
     if store.killed():
         out.append(_item("vos", 1, "El kill switch está activado", "Nada se genera ni se publica hasta apagarlo en Sistema."))

@@ -162,9 +162,6 @@ def steps(p: Persona) -> list[str]:
     if not r["dueno"]:
         auto.append("En tu Deprocast (dueño) → «Apps conectadas»: nueva app «Ludus» con el permiso «cuentas». "
                     f"En el servidor (Sensitive): {r['env_dueno']} = {{\"base\": \"https://<tu-servidor>\", \"token\": \"dpc_…\"}}")
-    if not r["clave"]:
-        auto.append(f"En el servidor (Sensitive): {r['env_clave']} = una frase al azar de 24+ caracteres "
-                    "(cifra los tokens de las cuentas de los Bots en la base de Ludus).")
     auto.append(f"Bots → {p.name} → «Crear su cuenta». Se da de alta sola, con su tope y su token.")
     return auto + manual_steps(p)
 

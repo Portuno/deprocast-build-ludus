@@ -641,7 +641,7 @@ async function viewBots(v, pid) {
   const warns = [];
   if (!data.listo.nan) warns.push("Falta la API de NaN: definí LUDUS_NAN_API_KEY en el servidor (Sensitive). Sin ella los Bots no contestan.");
   if (data.listo.kill_switch) warns.push("El kill switch está encendido: los Bots no trabajan.");
-  if (!data.listo.cuentas.dueno || !data.listo.cuentas.clave) warns.push("Alta automática de cuentas de Deprocast: falta " + [!data.listo.cuentas.dueno && data.listo.cuentas.env_dueno, !data.listo.cuentas.clave && data.listo.cuentas.env_clave].filter(Boolean).join(" y ") + ". Mientras tanto, los Bots trabajan sin memoria.");
+  if (!data.listo.cuentas.dueno || !data.listo.cuentas.clave) warns.push("Alta automática de cuentas de Deprocast: falta " + [!data.listo.cuentas.dueno && data.listo.cuentas.env_dueno, data.listo.cuentas.dueno && !data.listo.cuentas.clave && data.listo.cuentas.env_clave].filter(Boolean).join(" y ") + ". Mientras tanto, los Bots trabajan sin memoria.");
   const side = el("aside", {}, data.bots.map(b => el("button", { class: "botitem" + (b.id === cur.id ? " on" : ""), "--c": color(asP(b)), onclick: () => { location.hash = "#/bots/" + b.id; } },
     portrait(asP(b)), el("span", { class: "who" }, el("b", { textContent: b.nombre }),
       el("small", {}, el("i", { class: "sdot " + b.estado, id: "sdot-" + b.id }), (b.primario ? "primario · " : "") + (b.trabajo || b.epiteto || ""))))));
