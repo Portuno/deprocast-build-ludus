@@ -203,6 +203,10 @@ async function api(path, opts = {}) {
   if (!r.ok) throw new Error(typeof j.detail === "string" ? j.detail : (j.detail ? JSON.stringify(j.detail) : "HTTP " + r.status));
   return j;
 }
+// append/replaceChildren nativos escriben «null» si les llega un hueco: acá se ignoran, como en el().
+for (const P of [Element.prototype, DocumentFragment.prototype]) for (const m of ["append", "prepend", "replaceChildren"]) {
+  const orig = P[m]; P[m] = function (...k) { return orig.apply(this, k.filter(x => x !== null && x !== undefined && x !== false)); };
+}
 function el(tag, props = {}, ...kids) {
   const e = document.createElement(tag);
   for (const [k, v] of Object.entries(props)) {
@@ -1033,8 +1037,8 @@ async function viewBots(v, pid) {
       modelo: el("input", { type: "text", placeholder: "vacío = el de Ludus (" + (cur.modelo || "LUDUS_BOT_MODEL") + ")" }) };
     api(`/personas/${cur.id}`).then(r => { f.topeD.value = r.persona.bot.tope_deprocast; f.prim.checked = !!r.persona.bot.primario; f.modelo.value = r.persona.bot.modelo || ""; }).catch(() => {});
     return el("div", {}, el("label", { class: "f", textContent: "Trabajo" }), f.trabajo,
-      el("label", { class: "f", textContent: "Tope de NaN por día (tokens, API directa)" }), f.tope,
-      el("label", { class: "f", textContent: "Tope en Deprocast por día (se aplica al crear o rotar su cuenta)" }), f.topeD,
+      el("label", { class: "f", textContent: "Tope de NaN por día (tokens, API directa; 0 = sin tope)" }), f.tope,
+      el("label", { class: "f", textContent: "Tope en Deprocast por día (se aplica en su cuenta al guardar; 0 = sin tope)" }), f.topeD,
       el("label", { class: "f", textContent: "Modelo de NaN (opcional)" }), f.modelo,
       el("label", { class: "f" }, f.prim, " Primario (coordina y delega en los demás)"),
       el("label", { class: "f", title: "Apagado, desaparece de Bots; se vuelve a prender desde su expediente → Ficha" }, f.activo, " Bot activo"),

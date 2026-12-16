@@ -210,8 +210,8 @@ Cada personaje puede llevar:
   "primario": true,
   "trabajo": "Qué hace para vos, en una o dos frases",
   "modelo": "",
-  "tope_dia": 150000,
-  "tope_deprocast": 100000
+  "tope_dia": 300000,
+  "tope_deprocast": 300000
 }
 ```
 

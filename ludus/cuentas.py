@@ -178,6 +178,30 @@ async def provision(store: Store, p: Persona, actor: str = "operador") -> dict:
     return public(p.id) | {"creada": bool(data.get("creada"))}
 
 
+async def fijar_tope(store: Store, p: Persona, actor: str = "operador") -> bool:
+    """Cambia el tope diario de su cuenta en Deprocast sin rotar el token (POST /api/apps/cuentas/<id>).
+    Si no hay cuenta automática o Deprocast no contesta, se audita y sigue: el tope nuevo entra al rotar."""
+    row, owner = _row(p.id), owner_creds()
+    if not row or not owner or not row["cuenta_id"]:
+        return False
+    try:
+        async with httpx.AsyncClient(timeout=TIMEOUT) as c:
+            r = await c.post(f"{str(owner['base']).rstrip('/')}/api/apps/cuentas/{int(row['cuenta_id'])}",
+                             json={"tope_dia": p.bot.tope_deprocast}, headers={"Authorization": f"Bearer {owner['token']}"})
+        ok = r.status_code < 400
+        tope = ((r.json() if ok else {}).get("cuenta") or {}).get("tope_dia", p.bot.tope_deprocast)
+    except (httpx.HTTPError, ValueError) as e:
+        store.audit(actor, "cuenta_bot_tope_error", p.id, {"error": vault.redact(type(e).__name__)})
+        return False
+    if not ok:
+        store.audit(actor, "cuenta_bot_tope_error", p.id, {"status": r.status_code})
+        return False
+    store.conn.execute("UPDATE bot_cuentas SET tope_dia=?, actualizada=? WHERE persona_id=?", (tope, _now(), p.id))
+    store.conn.commit()
+    store.audit(actor, "cuenta_bot_tope", p.id, {"cuenta_id": row["cuenta_id"], "tope_dia": tope})
+    return True
+
+
 async def owner_list() -> list[dict] | None:
     """Las cuentas de Bot vistas desde la cuenta del dueño (estado, tope, gasto). None si no se puede."""
     owner = owner_creds()

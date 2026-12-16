@@ -174,10 +174,13 @@ def create_app(store: Store | None = None, llm: LLM | None = None, s: Settings |
         return personas.sync_dir(store, s.tenants_dir)
 
     @app.put("/personas/{pid}", dependencies=[Depends(admin)])
-    def put_persona(pid: str, p: Persona):
+    def put_persona(pid: str, p: Persona, tasks: BackgroundTasks):
         if p.id != pid:
             raise HTTPException(400, "id no coincide")
+        prev = store.get_persona(pid)
         personas.upsert(store, p, actor="api")
+        if prev and prev.bot.tope_deprocast != p.bot.tope_deprocast:
+            tasks.add_task(cuentas.fijar_tope, store, p, "panel")  # su cuenta de Deprocast toma el tope nuevo ya
         return store.get_persona(pid).model_dump(mode="json")
 
     @app.get("/personas/{pid}", dependencies=[Depends(admin)])

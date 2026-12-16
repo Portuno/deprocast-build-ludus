@@ -56,6 +56,7 @@ class FakeDeprocast:
         self.cargas: list[dict] = []
         self.owner_status = owner_status
         self.altas = 0
+        self.topes: list[int] = []
 
     def __call__(self, req: httpx.Request) -> httpx.Response:
         self.calls.append(req)
@@ -73,6 +74,10 @@ class FakeDeprocast:
                 "cuenta": {"id": 5, "ref": b["ref"], "nombre": b["nombre"], "tope_dia": b["tope_dia"]},
                 "base": "https://deprocast.test/u/5", "token": BOT_TOKEN, "permisos": b["permisos"],
                 "creada": self.altas == 1})
+        if p == "/api/apps/cuentas/5":
+            assert req.headers["authorization"] == f"Bearer {OWNER['token']}"
+            self.topes.append(json.loads(req.content)["tope_dia"])
+            return httpx.Response(200, json={"cuenta": {"id": 5, "tope_dia": self.topes[-1]}})
         assert req.headers["authorization"] == f"Bearer {BOT_TOKEN}", "la cuenta del Bot va con SU token"
         p = p.removeprefix("/u/5")
         if p == "/api/apps/yo":
@@ -459,3 +464,18 @@ def test_crear_bot_desde_el_panel_y_vincular_su_red(tmp_path, monkeypatch):
     p["bot"]["activo"] = False
     c.put("/personas/nandu_perez", json=p)
     assert "nandu_perez" not in [b["id"] for b in c.get("/bots").json()["bots"]]
+
+
+def test_cambiar_el_tope_de_deprocast_lo_aplica_sin_rotar(tmp_path, monkeypatch):
+    c, store, fake, _ = make(tmp_path, monkeypatch, FakeNan(say("ok")))
+    assert c.post("/bots/galturn/cuenta").status_code == 200
+    altas = fake.altas
+    p = c.get("/personas/galturn").json()["persona"]
+    p["bot"]["tope_deprocast"] = 0  # sin tope
+    assert c.put("/personas/galturn", json=p).status_code == 200
+    assert fake.topes == [0] and fake.altas == altas, "no rota el token"
+    assert cuentas.public("galturn")["tope_dia"] == 0
+    p["bot"]["trabajo"] = "otra cosa"  # sin cambio de tope: no llama
+    c.put("/personas/galturn", json=p)
+    assert fake.topes == [0]
+    assert "cuenta_bot_tope" in [e["action"] for e in store.audit_log()]

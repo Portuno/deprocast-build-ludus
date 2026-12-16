@@ -91,9 +91,9 @@ class BotConfig(BaseModel):
     trabajo: str = ""  # qué hace para vos, en una o dos frases (va a su prompt)
     modelo: str = ""  # vacío = LUDUS_BOT_MODEL
     # Créditos de NaN por la API directa (la clave universal de Ludus), medidos y topeados por Bot.
-    tope_dia: int = Field(default=150_000, ge=0)
+    tope_dia: int = Field(default=300_000, ge=0)
     # El tope de su cuenta de Deprocast (lo que gasta adentro: Mastropiero, sus agentes). Se fija en el alta.
-    tope_deprocast: int = Field(default=100_000, ge=0)
+    tope_deprocast: int = Field(default=300_000, ge=0)
 
 
 class Persona(BaseModel):
