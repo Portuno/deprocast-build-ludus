@@ -114,14 +114,14 @@ Cada personaje se describe en su ficha (`tenants/*.json`) con estos campos: `epi
 
 ## MCP: Ludus para otros agentes
 
-Ludus es un servidor MCP (transporte Streamable HTTP) en `POST /mcp`. Tiene 32 herramientas: `ludus_estado`, `ludus_plan`, `ludus_listar_personajes`, `ludus_ver_personaje`, `ludus_guardar_personaje`, `ludus_sincronizar_personajes`, `ludus_cambiar_modo`, `ludus_diario`, `ludus_conexiones`, `ludus_probar_conexion`, `ludus_memoria`, `ludus_sincronizar_memoria`, `ludus_encargar`, `ludus_listar_borradores`, `ludus_decidir`, `ludus_marcar_publicado`, `ludus_retirar`, `ludus_kill_switch`, `ludus_auditoria`, y las de los Bots: `ludus_bots`, `ludus_bot_mensajes`, `ludus_bot_hablar`, `ludus_bot_elegir`, `ludus_bot_detener`, `ludus_bot_crear_cuenta`, `ludus_bot_rutinas`, `ludus_bot_guardar_rutina`, `ludus_bot_borrar_rutina`, `ludus_bot_probar_rutina`, `ludus_bot_archivos`, `ludus_bot_escribir_archivo` y `ludus_bot_borrar_archivo`.
+Ludus es un servidor MCP (transporte Streamable HTTP) en `POST /mcp`. Tiene 36 herramientas: `ludus_estado`, `ludus_plan`, `ludus_listar_personajes`, `ludus_ver_personaje`, `ludus_guardar_personaje`, `ludus_sincronizar_personajes`, `ludus_cambiar_modo`, `ludus_diario`, `ludus_conexiones`, `ludus_probar_conexion`, `ludus_memoria`, `ludus_sincronizar_memoria`, `ludus_encargar`, `ludus_listar_borradores`, `ludus_decidir`, `ludus_marcar_publicado`, `ludus_retirar`, `ludus_kill_switch`, `ludus_auditoria`, y las de los Bots: `ludus_bots`, `ludus_bot_mensajes`, `ludus_bot_hablar`, `ludus_bot_elegir`, `ludus_bot_detener`, `ludus_bot_crear_cuenta`, `ludus_bot_rutinas`, `ludus_bot_guardar_rutina`, `ludus_bot_borrar_rutina`, `ludus_bot_probar_rutina`, `ludus_bot_archivos`, `ludus_bot_escribir_archivo`, `ludus_bot_borrar_archivo`, `ludus_bot_reglas`, `ludus_bot_guardar_regla`, `ludus_bot_borrar_regla` y `ludus_bot_permiso`.
 
 ```bash
 claude mcp add --transport http ludus https://TU-DOMINIO/mcp --header "Authorization: Bearer TU_TOKEN"
 ```
 
 - **Token:** `LUDUS_MCP_TOKEN`; si no existe, se usa `LUDUS_ADMIN_TOKEN`.
-- **Límites:** un agente encarga, lee, etiqueta y rechaza. Aprobar borradores pendientes requiere `LUDUS_MCP_PUEDE_APROBAR=1`. Por MCP los modos solo se endurecen, y el kill switch se activa pero no se desactiva.
+- **Límites:** un agente encarga, lee, etiqueta y rechaza. Aprobar borradores pendientes requiere `LUDUS_MCP_PUEDE_APROBAR=1`. Por MCP los modos y los permisos de los Bots solo se endurecen, y el kill switch se activa pero no se desactiva.
 - **Al día:** cada endpoint de la API tiene su herramienta (`COVERAGE` en `mcp.py`), y un test falla si falta alguna. Ver `CLAUDE.md`.
 
 ## Conexiones: todo desde un lugar
@@ -211,7 +211,7 @@ El pie de foto lo escribe el personaje, con hasta 2200 caracteres y sin enlaces.
 - `GET /connections` y `GET /personas/{id}/connections`: muestran el registro de redes y el estado de cada puerta. `GET /connections/matrix` da la matriz completa. `GET /plan` da las fases y los pendientes. `POST /personas/{id}/connections/{canal}/check` prueba una credencial.
 - `POST /mcp`: servidor MCP. `GET /retratos/{clave}.svg`: retratos de los personajes.
 - `GET /personas/{id}/memoria`, `POST /personas/{id}/memoria/probar` y `POST /personas/{id}/memoria/sincronizar`: su memoria en Deprocast.
-- `GET /bots`, `GET /bots/{id}`, `GET|POST /bots/{id}/mensajes`, `POST /bots/{id}/opciones/{mensaje}`, `POST /bots/{id}/detener`, `POST /bots/{id}/cuenta`, `GET /bots/eventos` (SSE), `/bots/{id}/rutinas[/{rutina}[/probar]]`, `/bots/{id}/archivos[/{ruta}]` y `GET /rutinas/latido`: los Bots ([BOTS.md](BOTS.md)).
+- `GET /bots`, `GET /bots/{id}`, `GET|POST /bots/{id}/mensajes`, `POST /bots/{id}/opciones/{mensaje}`, `POST /bots/{id}/detener`, `POST /bots/{id}/cuenta`, `GET /bots/eventos` (SSE), `/bots/{id}/rutinas[/{rutina}[/probar]]`, `/bots/{id}/archivos[/{ruta}]`, `/bots/{id}/reglas[/{regla}]`, `POST /bots/{id}/permisos/{mensaje}` y `GET /rutinas/latido`: los Bots ([BOTS.md](BOTS.md)).
 - `GET /personas/{id}/agreement`: devuelve el acuerdo entre auditor y humano y los tokens gastados hoy.
 - `POST /drafts/{id}/retract`: retira una publicación.
 - `POST /killswitch`, `GET /status`, `GET /audit`.

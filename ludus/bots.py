@@ -35,7 +35,7 @@ from zoneinfo import ZoneInfo
 
 import httpx
 
-from . import archivos, cuentas, memoria, pipeline, rutinas, vault
+from . import archivos, cuentas, memoria, permisos, pipeline, rutinas, shell, vault
 from .config import Settings
 from .db import Store
 from .llm import BudgetedLLM
@@ -75,6 +75,9 @@ CREATE INDEX IF NOT EXISTS bot_llamadas_p ON bot_llamadas(persona_id, dia);
 
 # Roles de un mensaje del chat
 USER, BOT, TOOL, PEER, SYSTEM, CARD, ROUTINE = "user", "bot", "herramienta", "peer", "sistema", "opciones", "rutina"
+PERMIT, RESUME = "permiso", "reanudar"  # la tarjeta que pide permiso, y la respuesta del dueño que retoma el trabajo
+DECISIONES = ("una_vez", "siempre", "negar")
+MAX_ARGS_PERMISO = 200_000
 # Estados de un pedido del dueño
 QUEUED, RUNNING, DONE, ERROR, INTERRUPTED, CANCELLED = "en_cola", "trabajando", "hecho", "error", "interrumpido", "cancelado"
 
@@ -256,6 +259,11 @@ TOOLS = [
          "contenido": {"type": "string"}, "agregar": {"type": "boolean"}}, ["ruta", "contenido"]),
     _fn("borrar_archivo", "Borra un archivo (o una carpeta) de tu carpeta de trabajo.",
         {"ruta": {"type": "string"}}, ["ruta"]),
+    _fn("shell", "Corre un comando de shell (sh) en tu carpeta de trabajo, sin root y con tope de tiempo: para procesar "
+        "archivos, calcular, convertir formatos. Salvo que tu dueño diga lo contrario, cada comando le pide permiso: "
+        "explicá para qué lo necesitás en «para_que».",
+        {"comando": {"type": "string"}, "para_que": {"type": "string", "description": "En una frase, para tu dueño"}},
+        ["comando"]),
     _fn("ver_rutinas", "Tus rutinas: qué hacés solo, cuándo, y cuáles esperan que tu dueño las active.", {}, []),
     _fn("programar_rutina", "Propone una rutina: una tarea que vas a hacer solo con un horario (cron de 5 campos en tu "
         "zona horaria, p. ej. «0 9 * * 1-5» = días hábiles a las 9). Queda en pausa hasta que tu dueño la active.",
@@ -293,6 +301,7 @@ class Bots:
         self.status: dict[str, str] = {}
         store.conn.executescript(SCHEMA)
         store.conn.executescript(rutinas.SCHEMA)
+        self.reglas = permisos.Reglas(store)
         self.files_root = archivos.base_dir(s.db_path)
         self.minutos = float(os.environ.get("LUDUS_BOT_MINUTOS", "5"))
         self.modelo = os.environ.get("LUDUS_BOT_MODEL", MODELO_DEFECTO)
@@ -469,7 +478,7 @@ class Bots:
         while lock and lock.locked():  # otro ya atendía la cola: esperar a que llegue a este
             await asyncio.sleep(0.2)
         after = self.messages(pid, after=m["id"])
-        replies = [x for x in after if x["rol"] in (BOT, CARD, SYSTEM)]
+        replies = [x for x in after if x["rol"] in (BOT, CARD, SYSTEM, PERMIT)]
         return {"mensaje": m, "respuestas": replies}
 
     # ---------- un turno ----------
@@ -533,6 +542,8 @@ class Bots:
             "- Tenés una carpeta de trabajo (escribir_archivo, leer_archivo): dejá ahí lo largo (informes, listas, "
             "borradores) y en el chat contá lo esencial y en qué archivo quedó.",
             "- Si algo conviene hacerlo solo y con horario, proponé una rutina (programar_rutina): tu dueño la activa.",
+            "- Algunas herramientas le piden permiso a tu dueño (una tarjeta). Si te lo niega o una regla lo bloquea, "
+            "no lo intentes por otro camino.",
             "- Respondé corto y concreto, en el idioma de tu dueño. Nada de relleno.",
         ]
         if p.taboo_topics:
@@ -555,9 +566,9 @@ class Bots:
 
     def _history(self, pid: str, upto: int) -> list[dict]:
         rows = self.store.conn.execute(
-            "SELECT * FROM (SELECT * FROM bot_mensajes WHERE persona_id=? AND id<=? AND rol IN (?,?,?,?,?) "
+            "SELECT * FROM (SELECT * FROM bot_mensajes WHERE persona_id=? AND id<=? AND rol IN (?,?,?,?,?,?,?) "
             "AND estado NOT IN (?,?) ORDER BY id DESC LIMIT ?) ORDER BY id",
-            (pid, upto, USER, BOT, PEER, CARD, ROUTINE, CANCELLED, QUEUED, HISTORIA)).fetchall()
+            (pid, upto, USER, BOT, PEER, CARD, ROUTINE, PERMIT, RESUME, CANCELLED, QUEUED, HISTORIA)).fetchall()
         out: list[dict] = []
         for r in rows:
             m = self._msg(r)
@@ -573,17 +584,25 @@ class Bots:
             elif m["rol"] == CARD:
                 d = m["datos"] or {}
                 out.append({"role": "assistant", "content": f"{d.get('pregunta', '')} Opciones: {' / '.join(d.get('opciones', []))}"})
+            elif m["rol"] == PERMIT:
+                out.append({"role": "assistant", "content": f"[Le pedí permiso a mi dueño] {m['texto']}"})
+            elif m["rol"] == RESUME:
+                out.append({"role": "user", "content": _reanudar_texto(m)})
         # el último pedido en cola recién pasó a trabajando: tiene que estar
         if not any(o["role"] == "user" for o in out[-1:]):
             row = self.store.conn.execute("SELECT * FROM bot_mensajes WHERE id=?", (upto,)).fetchone()
-            if row and row["rol"] in (USER, PEER, ROUTINE):
-                out.append({"role": "user", "content": _rutina_texto(self._msg(row)) if row["rol"] == ROUTINE else row["texto"]})
+            if row and row["rol"] in (USER, PEER, ROUTINE, RESUME):
+                m = self._msg(row)
+                out.append({"role": "user", "content": _rutina_texto(m) if row["rol"] == ROUTINE
+                            else _reanudar_texto(m) if row["rol"] == RESUME else row["texto"]})
         return out
 
     async def _turn(self, p: Persona, msg: dict, depth: int = 0, peer: Persona | None = None) -> str:
         self._guard(p)
         await self._ensure_account(p)
         model = p.bot.modelo or self.modelo
+        if msg["rol"] == RESUME:
+            await self._reanudar(p, msg)
         convo = [{"role": "system", "content": self.system_prompt(p, peer)}] + self._history(p.id, msg["id"])
         for _ in range(MAX_PASOS):
             if p.id in self.cancel:
@@ -610,21 +629,107 @@ class Bots:
                 except ValueError:
                     args = None
                 self._state(p.id, "trabajando", f"usando {name}")
-                try:
-                    out = "argumentos inválidos (JSON)" if args is None else await self._tool(p, name, args, depth)
-                    ok = args is not None
-                except Card as c:
-                    self._add(p.id, CARD, c.pregunta, datos={"pregunta": c.pregunta, "opciones": c.opciones})
+                if args is not None and name in TOOL_NAMES:
+                    decision, regla = self.reglas.decidir(p.id, name, args)
+                    if decision == "bloquear":
+                        self.store.audit(p.id, "permiso_bloqueado", name, {"regla": regla and regla["id"]})
+                        out = f"tu dueño no permite esto ({regla['descripcion'] if regla else 'bloqueado'}). No lo intentes por otro camino."
+                        self._add(p.id, TOOL, name, datos={"args": _resumen(args), "ok": False, "resultado": out})
+                        convo.append({"role": "tool", "tool_call_id": call.get("id", ""), "content": _dato(name, out)})
+                        continue
+                    if decision == "preguntar":
+                        if depth:
+                            out = "esto necesita el permiso de tu dueño y no lo puede pedir otro Bot: respondé sin eso."
+                            self._add(p.id, TOOL, name, datos={"args": _resumen(args), "ok": False, "resultado": out})
+                            convo.append({"role": "tool", "tool_call_id": call.get("id", ""), "content": _dato(name, out)})
+                            continue
+                        self._pedir_permiso(p, msg, name, args, regla)
+                        return DONE
+                out, ok = await self._exec(p, name, args, depth)
+                if out is None:  # una tarjeta de opciones: termina el turno
                     return DONE
-                except (archivos.ArchivoError, BotError) as e:
-                    out, ok = f"no se pudo: {e}", False
-                except Exception as e:
-                    out, ok = vault.redact(f"falló: {type(e).__name__}: {str(e)[:200]}"), False
                 self._add(p.id, TOOL, name, datos={"args": _resumen(args), "ok": ok, "resultado": out[:2000]})
                 convo.append({"role": "tool", "tool_call_id": call.get("id", ""), "content": _dato(name, out)})
             self._state(p.id, "trabajando", "pensando")
         self._add(p.id, BOT, f"Llegué al máximo de pasos ({MAX_PASOS}) sin terminar. Decime si sigo.")
         return DONE
+
+    async def _exec(self, p: Persona, name: str, args: dict | None, depth: int) -> tuple[str | None, bool]:
+        """Corre una herramienta. (None, True) si mostró una tarjeta de opciones (termina el turno)."""
+        try:
+            if args is None:
+                return "argumentos inválidos (JSON)", False
+            return await self._tool(p, name, args, depth), True
+        except Card as c:
+            self._add(p.id, CARD, c.pregunta, datos={"pregunta": c.pregunta, "opciones": c.opciones})
+            return None, True
+        except (archivos.ArchivoError, BotError, permisos.ReglaError) as e:
+            return f"no se pudo: {e}", False
+        except Exception as e:
+            return vault.redact(f"falló: {type(e).__name__}: {str(e)[:200]}"), False
+
+    # ---------- permisos ----------
+    def _pedir_permiso(self, p: Persona, msg: dict, name: str, args: dict, regla: dict | None) -> dict:
+        if len(json.dumps(args, ensure_ascii=False)) > MAX_ARGS_PERMISO:
+            args = {k: (v[:2000] + "…" if isinstance(v, str) else v) for k, v in args.items()}
+            completo = False
+        else:
+            completo = True
+        motivo = regla["descripcion"] if regla else f"«{name}» pregunta por defecto"
+        texto = f"Quiero usar «{name}»" + (f": {args.get('para_que')}" if args.get("para_que") else ".")
+        card = self._add(p.id, PERMIT, texto, datos={
+            "herramienta": name, "args": args, "completo": completo, "resumen": _resumen(args),
+            "motivo": motivo, "regla": regla and regla["id"], "pedido": msg["id"], "decision": None})
+        self.store.audit(p.id, "permiso_pedido", name, {"tarjeta": card["id"], "motivo": motivo,
+                                                         "args": vault.redact(permisos.texto_de(_resumen(args)))[:500]})
+        return card
+
+    def decide(self, pid: str, mid: int, decision: str, actor: str = "operador") -> dict:
+        """El dueño contesta una tarjeta de permiso. El Bot retoma con la respuesta (y el resultado, si se permitió)."""
+        if decision not in DECISIONES:
+            raise BotError("la decisión es una_vez, siempre o negar")
+        row = self.store.conn.execute("SELECT * FROM bot_mensajes WHERE id=? AND persona_id=? AND rol=?",
+                                      (mid, pid, PERMIT)).fetchone()
+        if not row:
+            raise BotError("ese pedido de permiso no existe")
+        card = self._msg(row)
+        d = card["datos"] or {}
+        if d.get("decision"):
+            raise BotError("ese pedido ya se contestó")
+        if decision != "negar" and not d.get("completo", True):
+            raise BotError("ese pedido es demasiado grande para repetirlo tal cual: pedile al Bot que lo parta")
+        regla = None
+        if decision == "siempre":
+            clave = permisos.CLAVE_SIEMPRE.get(d["herramienta"])
+            valor = str((d.get("args") or {}).get(clave, "")).strip() if clave else ""
+            regla = self.reglas.guardar(pid, "permitir", d["herramienta"], f"={valor}" if valor else "",
+                                        "«Permitir siempre» desde una tarjeta", por=actor)
+        self._set(mid, DONE, {**d, "decision": decision, "decidido_por": actor, "decidido": _iso(),
+                              "regla_creada": regla and regla["id"]})
+        self.store.audit(actor, "permiso_decidido", pid, {"tarjeta": mid, "herramienta": d["herramienta"],
+                                                          "decision": decision})
+        m = self._add(pid, RESUME, "", QUEUED, {"permiso": mid, "decision": decision, "herramienta": d["herramienta"],
+                                                "args": d.get("args") or {}, "resumen": d.get("resumen") or {},
+                                                "actor": actor})
+        return {"permiso": self._msg(self.store.conn.execute("SELECT * FROM bot_mensajes WHERE id=?", (mid,)).fetchone()),
+                "mensaje": m}
+
+    async def _reanudar(self, p: Persona, msg: dict) -> None:
+        d = dict(msg["datos"] or {})
+        name, args = d.get("herramienta", ""), d.get("args") or {}
+        if d.get("decision") in ("una_vez", "siempre"):
+            ahora, regla = self.reglas.decidir(p.id, name, args)
+            if ahora == "bloquear":  # una regla nueva lo prohibió mientras tanto
+                d["resultado"], d["ok"] = f"no se hizo: ahora hay una regla que lo bloquea ({regla['descripcion']})", False
+            else:
+                out, ok = await self._exec(p, name, args, 0)
+                d["resultado"], d["ok"] = (out if out is not None else "mostré una tarjeta de opciones"), ok
+                if out is not None:
+                    self._add(p.id, TOOL, name, datos={"args": d.get("resumen") or _resumen(args), "ok": ok,
+                                                       "resultado": d["resultado"][:2000], "permiso": d.get("permiso")})
+        self.store.conn.execute("UPDATE bot_mensajes SET datos=? WHERE id=?", (json.dumps(d, ensure_ascii=False), msg["id"]))
+        self.store.conn.commit()
+        msg["datos"] = d
 
     # ---------- herramientas ----------
     async def _tool(self, p: Persona, name: str, a: dict, depth: int) -> str:
@@ -791,6 +896,18 @@ class Bots:
         self.store.audit(p.id, "bot_archivo_borrado", r["borrado"], {})
         self.bus.publish({"tipo": "archivos", "persona_id": p.id})
         return f"Borrado «{r['borrado']}»."
+
+    async def _t_shell(self, p: Persona, a: dict, depth: int) -> str:
+        cmd = str(a.get("comando", "")).strip()
+        try:
+            r = await shell.correr(cmd, self.espacio(p.id).root)
+        except ValueError as e:
+            raise BotError(str(e)) from None
+        self.store.audit(p.id, "bot_shell", None, {"comando": vault.redact(cmd)[:500], "codigo": r["codigo"],
+                                                    "tiempo_agotado": r["tiempo_agotado"]})
+        self.bus.publish({"tipo": "archivos", "persona_id": p.id})
+        estado = f"se cortó a los {r['segundos_max']} s" if r["tiempo_agotado"] else f"código {r['codigo']}"
+        return f"$ {cmd}\n({estado}{', salida recortada' if r['recortada'] else ''})\n{r['salida']}".rstrip()
 
     async def _t_ver_rutinas(self, p: Persona, a: dict, depth: int) -> str:
         rs = self.routines(p.id)
@@ -962,6 +1079,18 @@ def _rutina_texto(m: dict) -> str:
     d = m.get("datos") or {}
     return (f"[Rutina «{d.get('nombre', '')}», que programó tu dueño. Hacela y dejá el resultado en el chat; si es "
             f"largo, en un archivo. Nadie te está mirando en este momento: no hagas preguntas que frenen el trabajo.]\n{m['texto']}")
+
+
+def _reanudar_texto(m: dict) -> str:
+    d = m.get("datos") or {}
+    accion = f"«{d.get('herramienta', '')}» con {permisos.texto_de(d.get('resumen') or {}) or 'esos datos'}"
+    if d.get("decision") == "negar":
+        return (f"[Tu dueño NO te permitió usar {accion}. No lo hagas ni lo intentes por otro camino: seguí sin eso, "
+                "o preguntale qué prefiere.]")
+    if "resultado" not in d:
+        return f"[Tu dueño te permitió usar {accion}.]"
+    return (f"[Tu dueño te permitió usar {accion}. Ya lo hice; este fue el resultado. Seguí con lo que estabas "
+            f"haciendo.]\n{_dato(d.get('herramienta', ''), str(d['resultado']))}")
 
 
 def _resumen(args: dict | None) -> dict:

@@ -28,7 +28,7 @@ FASES: list[dict] = [
             "(hecho; ver MEMORIA.md). Los personajes también son Bots que trabajan para vos: chat, cola, loop de "
             "agente con la API directa de NaN y créditos topeados por Bot, Bot a Bot, tarjetas de opciones y alta "
             "automática de su cuenta de Deprocast (hecho, versión web; ver BOTS.md). Hecho también: carpeta de "
-            "archivos y rutinas (cron) por Bot. Sigue: shell por Bot, aprobaciones con reglas, un Computer por Bot y la app de escritorio. "
+            "archivos, rutinas (cron), permisos con reglas y shell por Bot. Sigue: crear Bots desde el panel, un Computer por Bot y la app de escritorio. "
             "Falta además: base persistente para Ludus (Postgres en Neon o Supabase) para que "
             "modos, borradores y auditoría sobrevivan a los reinicios de Vercel, bóveda cifrada y renovación "
             "automática de tokens (Instagram, Threads, LinkedIn, X)."},

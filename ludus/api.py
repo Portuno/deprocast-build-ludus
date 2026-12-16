@@ -13,7 +13,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, Res
 from pydantic import BaseModel
 
 from . import dashboard as dashboard_page
-from . import archivos, bots, cards, computer, connections, cuentas, governance, mcp, memoria, personas, pipeline, plan, seed, telegram, vault
+from . import archivos, bots, cards, computer, connections, cuentas, governance, mcp, memoria, permisos, personas, pipeline, plan, seed, shell, telegram, vault
 from .portraits import PORTRAITS
 from .config import Settings, get_settings, on_vercel
 from .db import PENDING, Store
@@ -46,6 +46,20 @@ class RoutineIn(BaseModel):
     actor: str = "operador"
 
 
+class RuleIn(BaseModel):
+    tipo: str  # preguntar | permitir | bloquear
+    herramienta: str = "*"
+    patron: str = ""  # «si contiene…» (con * y ? como comodín; «=valor» es exacto)
+    texto: str = ""  # en tus palabras
+    actor: str = "operador"
+
+
+class PermitIn(BaseModel):
+    decision: str  # una_vez | siempre | negar
+    actor: str = "operador"
+    esperar: bool = False
+
+
 class FileIn(BaseModel):
     contenido: str
     agregar: bool = False
@@ -66,6 +80,7 @@ def create_app(store: Store | None = None, llm: LLM | None = None, s: Settings |
         llm = OpenAICompatibleLLM(s.llm_base_url, s.llm_api_key) if s.llm_base_url else FakeLLM()
     bllm = BudgetedLLM(llm, store)
     seed_if_empty(store, s)
+    shell.no_volcable()  # un comando de la shell de un Bot no puede leer nuestras claves en /proc
     notify = telegram.make_notifier(s)
     cuentas.install(store)
     if chat is None:
@@ -326,6 +341,51 @@ def create_app(store: Store | None = None, llm: LLM | None = None, s: Settings |
                                                  if x["rol"] in (bots.BOT, bots.CARD, bots.SYSTEM)]}
         tasks.add_task(engine.run, pid)
         return {"mensaje": m}
+
+    # ---------- permisos ----------
+    @app.get("/bots/{pid}/reglas", dependencies=[Depends(admin)])
+    def bot_rules(pid: str):
+        _bot_or_404(pid)
+        return {"reglas": engine.reglas.listar(pid), "defecto": permisos.DEFECTO,
+                "herramientas": sorted(bots.TOOL_NAMES), "shell": shell.disponible()}
+
+    @app.post("/bots/{pid}/reglas", dependencies=[Depends(admin)])
+    def bot_rule_new(pid: str, body: RuleIn):
+        _bot_or_404(pid)
+        try:
+            r = engine.reglas.guardar(pid, body.tipo, body.herramienta, body.patron, body.texto, body.actor,
+                                      validas=bots.TOOL_NAMES)
+        except permisos.ReglaError as e:
+            raise HTTPException(409, str(e))
+        engine.bus.publish({"tipo": "reglas", "persona_id": pid})
+        return r
+
+    @app.delete("/bots/{pid}/reglas/{rid}", dependencies=[Depends(admin)])
+    def bot_rule_delete(pid: str, rid: int):
+        _bot_or_404(pid)
+        try:
+            r = engine.reglas.borrar(pid, rid)
+        except permisos.ReglaError as e:
+            raise HTTPException(404, str(e))
+        engine.bus.publish({"tipo": "reglas", "persona_id": pid})
+        return r
+
+    @app.post("/bots/{pid}/permisos/{mid}", dependencies=[Depends(admin)])
+    async def bot_permit(pid: str, mid: int, body: PermitIn, tasks: BackgroundTasks):
+        _bot_or_404(pid)
+        try:
+            r = engine.decide(pid, mid, body.decision, body.actor)
+        except bots.BotError as e:
+            _bot_error(e)
+        if body.esperar or on_vercel():
+            await engine.run(pid)
+            r["respuestas"] = [x for x in engine.messages(pid, after=r["mensaje"]["id"])
+                               if x["rol"] in (bots.BOT, bots.CARD, bots.SYSTEM, bots.PERMIT, bots.TOOL)]
+        else:
+            tasks.add_task(engine.run, pid)
+        if r["permiso"]["datos"].get("regla_creada"):
+            engine.bus.publish({"tipo": "reglas", "persona_id": pid})
+        return r
 
     @app.post("/bots/{pid}/detener", dependencies=[Depends(admin)])
     def bot_stop(pid: str):

@@ -132,6 +132,10 @@ HTML = r"""<!DOCTYPE html>
   .msg.herramienta { align-self:flex-start; font-size:12px; color:var(--faint); padding:0 4px }
   .msg.sistema { align-self:center; color:var(--warn); font-size:13px; text-align:center }
   .msg.opciones { align-self:flex-start; background:var(--bg2); border:1px solid color-mix(in srgb, var(--gold) 45%, var(--line)) }
+  .msg.permiso { align-self:flex-start; background:var(--bg2); border:1px solid color-mix(in srgb, var(--warn) 60%, var(--line)); max-width:88% }
+  .msg.permiso pre { margin:8px 0; padding:8px 10px; background:var(--card); border-radius:8px; white-space:pre-wrap; overflow-wrap:anywhere; max-height:220px; overflow:auto; font-size:12.5px }
+  .msg.permiso .row { margin-top:6px; gap:6px } .msg.permiso button { padding:4px 10px; font-size:13px }
+  .msg.reanudar { align-self:center; font-size:12px; color:var(--faint); padding:0 }
   .msg.rutina { align-self:flex-end; border:1px dashed color-mix(in srgb, var(--gold) 60%, var(--line)); background:none }
   .msg.rutina .rtag { display:block; font-size:12px; color:var(--gold); margin-bottom:3px }
   .ficha h4 { margin:18px 0 6px; font-family:var(--serif); font-weight:500; font-size:17px; display:flex; justify-content:space-between; align-items:baseline }
@@ -678,8 +682,8 @@ async function viewBots(v, pid) {
     el("div", { class: "chathead" }, el("div", {}, el("h3", { textContent: cur.nombre }), el("div", { class: "faint", textContent: cur.trabajo || "Sin trabajo definido: ponéselo en su ficha (bot.trabajo)." }))),
     log, typing, el("div", { class: "composer" }, input, el("button", { class: "primary", textContent: "Enviar", onclick: send }), stopBtn));
   const fichaMain = el("div", {}, el("p", { class: "faint", textContent: "Cargando su ficha…" }));
-  const rutBox = el("div", { id: "rutinas" }), fileBox = el("div", { id: "archivos" });
-  const ficha = el("div", { class: "card ficha" }, fichaMain, rutBox, fileBox);
+  const rutBox = el("div", { id: "rutinas" }), fileBox = el("div", { id: "archivos" }), permBox = el("div", { id: "permisos" });
+  const ficha = el("div", { class: "card ficha" }, fichaMain, permBox, rutBox, fileBox);
   const grid = el("div", { class: "bots" }, side, chat, ficha);
   v.classList.add("botsview");
   v.append(el("div", { class: "botshead" }, el("h2", { textContent: "Bots" }),
@@ -706,6 +710,25 @@ async function viewBots(v, pid) {
     if (m.rol === "opciones") return el("div", { class: "msg opciones" }, el("div", { textContent: m.texto }),
       el("div", { class: "row" }, (d.opciones || []).map(o => el("button", { textContent: o, class: d.elegida === o ? "on" : "", disabled: !!d.elegida, onclick: async () => {
         try { const r = await api(`/bots/${cur.id}/opciones/${m.id}`, { method: "POST", body: JSON.stringify({ opcion: o, actor: "panel", esperar: data.listo.esperar }) }); addMsg(r.mensaje); if (data.listo.esperar) await refresh(); else poll(); } catch (e) { alert(e.message); } } }))));
+    if (m.rol === "permiso") {
+      const args = d.args || {}, dec = d.decision;
+      const shown = Object.entries(args).filter(([k]) => k !== "para_que").map(([k, x]) => (Object.keys(args).length > 1 ? k + ": " : "") + (typeof x === "string" ? x : JSON.stringify(x, null, 2))).join("\n");
+      const LBL = { una_vez: "✓ Permitido una vez", siempre: "✓ Permitido siempre (solo esto)", negar: "✕ Negado" };
+      const decide = async (decision, btn) => {
+        btn.parentElement.querySelectorAll("button").forEach(b => b.disabled = true);
+        try { const r = await api(`/bots/${cur.id}/permisos/${m.id}`, { method: "POST", body: JSON.stringify({ decision, actor: "panel", esperar: data.listo.esperar }) });
+              addMsg(r.permiso); addMsg(r.mensaje); if (data.listo.esperar) { await refresh(); loadPermisos(); } else poll(); }
+        catch (e) { alert(e.message); btn.parentElement.querySelectorAll("button").forEach(b => b.disabled = false); } };
+      return el("div", { class: "msg permiso" }, el("div", {}, el("b", { textContent: "🔐 Pide permiso · " }), el("span", { textContent: m.texto })),
+        shown ? el("pre", { textContent: shown }) : null,
+        el("div", { class: "faint", textContent: "Por qué pregunta: " + (d.motivo || "") }),
+        dec ? el("div", { class: dec === "negar" ? "bad" : "ok", textContent: `${LBL[dec] || dec}${d.decidido_por ? " · " + d.decidido_por : ""}` })
+            : el("div", { class: "row" },
+                el("button", { class: "primary", textContent: "Permitir una vez", onclick: e => decide("una_vez", e.target) }),
+                el("button", { textContent: "Siempre (solo esto)", title: d.herramienta === "shell" ? "Este comando exacto, sin preguntar más" : "Sin preguntar más para esto", onclick: e => decide("siempre", e.target) }),
+                el("button", { class: "danger", textContent: "Negar", onclick: e => decide("negar", e.target) })));
+    }
+    if (m.rol === "reanudar") return el("div", { class: "msg reanudar", textContent: (d.decision === "negar" ? `✕ Le negaste «${d.herramienta}»` : `✓ Le permitiste «${d.herramienta}»`) });
     if (m.rol === "rutina") return el("div", { class: "msg rutina" }, el("span", { class: "rtag", textContent: `⏰ Rutina «${d.nombre || "?"}»` + (d.manual ? " · probada a mano" : "") }),
       el("span", { textContent: m.texto }), el("span", { class: "meta", textContent: new Date(m.creado).toLocaleTimeString("es-AR", { hour: "2-digit", minute: "2-digit" }) + (m.estado !== "hecho" ? ` · ${m.estado.replace("_", " ")}` : "") }));
     const who = m.rol === "peer" ? `de ${d.de || "otro Bot"} · ` : "";
@@ -765,6 +788,29 @@ async function viewBots(v, pid) {
       el("p", { style: { marginTop: "12px" } }, el("a", { href: `#/p/${cur.id}/memoria`, textContent: "Su memoria →" }), " ", el("a", { href: `#/p/${cur.id}`, textContent: "Su expediente →" })));
   }
   const cuando = iso => iso ? new Date(iso).toLocaleString("es-AR", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "—";
+  const TIPO_REGLA = { preguntar: "Preguntame antes", permitir: "Permitir sin preguntar", bloquear: "No permitir nunca" };
+  async function loadPermisos() {
+    let r; try { r = await api(`/bots/${cur.id}/reglas`); } catch (e) { return permBox.replaceChildren(fail(e)); }
+    const f = { tipo: el("select", {}, Object.entries(TIPO_REGLA).map(([k, t]) => el("option", { value: k, textContent: t }))),
+      herr: el("select", {}, el("option", { value: "*", textContent: "cualquier herramienta" }), r.herramientas.map(h => el("option", { value: h, textContent: h }))),
+      patron: el("input", { placeholder: "si contiene… (opcional; * comodín)", maxLength: 200 }),
+      texto: el("input", { placeholder: "en tus palabras (opcional)", maxLength: 300 }) };
+    const defs = Object.entries(r.defecto).filter(([k, v]) => v === "preguntar" && r.herramientas.includes(k)).map(([k]) => k);
+    permBox.replaceChildren(
+      el("h4", {}, el("span", { textContent: "Permisos" }), el("small", { class: "faint", textContent: `${r.reglas.length} ${r.reglas.length === 1 ? "regla" : "reglas"}` })),
+      el("p", { class: "faint", textContent: `Sin reglas, preguntan: ${defs.join(", ")}. Lo demás lo hace solo. Si dos reglas chocan, gana la más estricta.` + (r.shell ? "" : " La shell no está disponible en este servidor.") }),
+      ...r.reglas.map(x => el("div", { class: "item" },
+        el("div", {}, el("b", { class: x.tipo === "bloquear" ? "bad" : x.tipo === "preguntar" ? "warn" : "ok", textContent: x.descripcion })),
+        x.texto ? el("div", { class: "faint", textContent: x.texto }) : null,
+        el("div", { class: "row" }, el("button", { class: "danger", textContent: "Borrar", onclick: async e => {
+          if (!confirm(`¿Borrar «${x.descripcion}»?`)) return; e.target.disabled = true;
+          try { await api(`/bots/${cur.id}/reglas/${x.id}`, { method: "DELETE" }); } catch (err) { alert(err.message); } loadPermisos(); } })))),
+      el("details", {}, el("summary", { textContent: "Nueva regla" }), f.tipo, f.herr, f.patron, f.texto,
+        el("button", { class: "primary", textContent: "Guardar regla", style: { marginTop: "8px" }, onclick: async e => {
+          e.target.disabled = true;
+          try { await api(`/bots/${cur.id}/reglas`, { method: "POST", body: JSON.stringify({ tipo: f.tipo.value, herramienta: f.herr.value, patron: f.patron.value.trim(), texto: f.texto.value.trim(), actor: "panel" }) }); }
+          catch (err) { alert(err.message); } loadPermisos(); } })));
+  }
   async function loadRutinas() {
     let r; try { r = (await api(`/bots/${cur.id}/rutinas`)).rutinas; } catch (e) { return rutBox.replaceChildren(fail(e)); }
     const act = async (fn, btn) => { if (btn) btn.disabled = true; try { await fn(); } catch (e) { alert(e.message); } loadRutinas(); };
@@ -856,7 +902,7 @@ async function viewBots(v, pid) {
   }
   await refresh(true);
   if (!seen.size) log.append(el("p", { class: "empty", id: "chat-vacio", textContent: `Todavía no hablaron. Pedile algo de su trabajo: ${cur.nombre} recuerda con su memoria de Deprocast, consulta a los demás Bots y te propone publicaciones que pasan por tu aprobación.` }));
-  log.scrollTop = log.scrollHeight; loadFicha(); loadRutinas(); loadArchivos(); input.focus();
+  log.scrollTop = log.scrollHeight; loadFicha(); loadPermisos(); loadRutinas(); loadArchivos(); input.focus();
   // En vivo: SSE leído con fetch (lleva el token). Si se corta, queda el sondeo mientras trabaja.
   if (botLive) botLive.abort();
   const ctl = new AbortController(); botLive = ctl;
@@ -878,6 +924,7 @@ async function viewBots(v, pid) {
           if (ev.tipo === "estado") { typing.textContent = ev.estado === "trabajando" ? `${cur.nombre} está ${ev.detalle || "trabajando"}…` : ""; if (ev.estado === "libre") loadFicha(); }
           if (ev.tipo === "resync") refresh(true);
           if (ev.tipo === "rutinas") loadRutinas();
+          if (ev.tipo === "reglas") loadPermisos();
           if (ev.tipo === "archivos") loadArchivos();
         }
       }

@@ -16,14 +16,14 @@ import os
 from dataclasses import dataclass
 from typing import Any, Awaitable, Callable
 
-from . import bots, computer, connections, cuentas, governance, memoria, personas, pipeline, plan
+from . import bots, computer, connections, cuentas, governance, memoria, permisos, personas, pipeline, plan
 from .config import Settings
 from .db import PENDING, SHADOWED, Store
 from .llm import BudgetedLLM, FakeLLM
 from .models import Channel, Decision, DecisionKind, Event, ManualPublication, Mode, MODE_STRICTNESS, Persona
 
 PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
-SERVER_INFO = {"name": "ludus", "title": "Ludus · personajes de Deprocast", "version": "0.8.0"}
+SERVER_INFO = {"name": "ludus", "title": "Ludus · personajes de Deprocast", "version": "0.9.0"}
 INSTRUCTIONS = (
     "Ludus es el edificio de Deprocast donde viven personajes de ficción declarados. "
     "Empieza con ludus_listar_personajes y ludus_ver_personaje. Para que un personaje escriba, "
@@ -77,6 +77,10 @@ COVERAGE: dict[str, str] = {
     "GET /bots/{pid}/archivos/{ruta:path}": "ludus_bot_archivos",
     "PUT /bots/{pid}/archivos/{ruta:path}": "ludus_bot_escribir_archivo",
     "DELETE /bots/{pid}/archivos/{ruta:path}": "ludus_bot_borrar_archivo",
+    "GET /bots/{pid}/reglas": "ludus_bot_reglas",
+    "POST /bots/{pid}/reglas": "ludus_bot_guardar_regla",
+    "DELETE /bots/{pid}/reglas/{rid}": "ludus_bot_borrar_regla",
+    "POST /bots/{pid}/permisos/{mid}": "ludus_bot_permiso",
 }
 
 
@@ -319,6 +323,38 @@ def build_tools(store: Store, llm: BudgetedLLM, s: Settings, notify=None, engine
         store.audit("mcp", "bot_archivo_borrado", f"{a['persona_id']}:{a['ruta']}", {})
         return r
 
+    # Permisos: por MCP solo se endurece. Aflojar (permitir, borrar una regla que pregunta o bloquea, aceptar un
+    # pedido) es como aprobar un borrador: requiere LUDUS_MCP_PUEDE_APROBAR=1.
+    async def bot_reglas(a):
+        persona_or_fail(a["persona_id"])
+        return {"reglas": eng().reglas.listar(a["persona_id"]), "defecto": permisos.DEFECTO}
+
+    async def bot_guardar_regla(a):
+        persona_or_fail(a["persona_id"])
+        if a.get("tipo") == "permitir" and not can_approve:
+            raise ToolError("por MCP solo se agregan reglas de preguntar o bloquear (permitir requiere LUDUS_MCP_PUEDE_APROBAR=1)")
+        return bot_call(lambda: eng().reglas.guardar(a["persona_id"], a.get("tipo", ""), a.get("herramienta", "*"),
+                                                     a.get("patron", ""), a.get("texto", ""), "mcp", validas=bots.TOOL_NAMES))
+
+    async def bot_borrar_regla(a):
+        persona_or_fail(a["persona_id"])
+        r = next((x for x in eng().reglas.listar(a["persona_id"]) if x["id"] == int(a["regla_id"])), None)
+        if not r:
+            raise ToolError("esa regla no existe")
+        if r["tipo"] != "permitir" and not can_approve:
+            raise ToolError("borrar una regla que pregunta o bloquea afloja los permisos: requiere LUDUS_MCP_PUEDE_APROBAR=1")
+        return bot_call(lambda: eng().reglas.borrar(a["persona_id"], int(a["regla_id"]), "mcp"))
+
+    async def bot_permiso(a):
+        persona_or_fail(a["persona_id"])
+        if a.get("decision") != "negar" and not can_approve:
+            raise ToolError("por MCP solo se puede negar un pedido de permiso (aceptarlo requiere LUDUS_MCP_PUEDE_APROBAR=1)")
+        r = bot_call(lambda: eng().decide(a["persona_id"], int(a["mensaje_id"]), a.get("decision", ""), "mcp"))
+        await eng().run(a["persona_id"])
+        r["respuestas"] = [x for x in eng().messages(a["persona_id"], after=r["mensaje"]["id"])
+                           if x["rol"] in (bots.BOT, bots.CARD, bots.SYSTEM, bots.PERMIT)]
+        return r
+
     pid = {"persona_id": STR}
     tools = [
         Tool("ludus_estado", "Estado de Ludus", "Kill switch, pendientes, integridad de la auditoría y personajes.",
@@ -427,6 +463,21 @@ def build_tools(store: Store, llm: BudgetedLLM, s: Settings, notify=None, engine
              bot_escribir_archivo),
         Tool("ludus_bot_borrar_archivo", "Borrar un archivo de un Bot", "Borra un archivo o carpeta de su carpeta de trabajo.",
              _obj(pid | {"ruta": STR}, ["persona_id", "ruta"]), bot_borrar_archivo),
+        Tool("ludus_bot_reglas", "Reglas de permiso de un Bot",
+             "Sus reglas (preguntar, permitir, bloquear) y qué pregunta por defecto antes de cada herramienta.",
+             _obj(pid, ["persona_id"]), bot_reglas, read_only=True),
+        Tool("ludus_bot_guardar_regla", "Agregar una regla de permiso",
+             "tipo: preguntar | bloquear (permitir requiere LUDUS_MCP_PUEDE_APROBAR=1). herramienta: su nombre o «*». "
+             "patron: texto que tienen que contener los argumentos (* y ? comodines; «=valor» exacto).",
+             _obj(pid | {"tipo": {"type": "string", "enum": ["preguntar", "permitir", "bloquear"]}, "herramienta": STR,
+                         "patron": STR, "texto": STR}, ["persona_id", "tipo"]), bot_guardar_regla),
+        Tool("ludus_bot_borrar_regla", "Borrar una regla de permiso",
+             "Borra una regla. Si pregunta o bloquea, afloja los permisos: requiere LUDUS_MCP_PUEDE_APROBAR=1.",
+             _obj(pid | {"regla_id": {"type": "integer"}}, ["persona_id", "regla_id"]), bot_borrar_regla),
+        Tool("ludus_bot_permiso", "Contestar un pedido de permiso",
+             "decision: negar (siempre) o una_vez / siempre (requiere LUDUS_MCP_PUEDE_APROBAR=1). El Bot retoma con la respuesta.",
+             _obj(pid | {"mensaje_id": {"type": "integer"}, "decision": {"type": "string", "enum": ["una_vez", "siempre", "negar"]}},
+                  ["persona_id", "mensaje_id", "decision"]), bot_permiso),
     ]
     return {t.name: t for t in tools}
 

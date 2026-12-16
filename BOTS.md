@@ -76,6 +76,49 @@ Detalles:
 | `borrar_archivo` | Borra un archivo de su carpeta. Si lo llamó otro Bot, no puede | En su carpeta |
 | `ver_rutinas` | Sus rutinas, con horario y si están activas | No |
 | `programar_rutina` | Te propone una rutina. Queda en pausa hasta que la actives | No (hasta que la actives) |
+| `shell` | Corre un comando de shell dentro de su carpeta. Por defecto te pide permiso cada vez | En su carpeta |
+
+Antes de cada herramienta, Ludus mira tus [permisos](#permisos): si toca preguntarte, el Bot se frena y te muestra una
+tarjeta.
+
+## Permisos
+
+Vos decidís qué hace solo y qué te pregunta antes. Sin reglas, preguntan `shell` y `borrar_archivo`; lo demás lo hace
+solo (publicar ya pasa siempre por la puerta de Ludus).
+
+Cuando toca preguntar, el Bot te deja una tarjeta «🔐 Pide permiso» con lo que quiere hacer y para qué:
+
+- **Permitir una vez:** lo hace y sigue con lo que estaba haciendo.
+- **Siempre (solo esto):** lo hace y crea una regla que permite exactamente eso (ese comando, esa ruta) sin preguntar
+  más. Otro comando vuelve a preguntar.
+- **Negar:** no lo hace, y se le dice que no lo intente por otro camino.
+
+Las reglas se editan en Bots → su ficha → «Permisos». Cada una tiene:
+
+- **Tipo:** «Preguntame antes», «Permitir sin preguntar» o «No permitir nunca».
+- **Herramienta:** una o cualquiera.
+- **Si contiene (opcional):** se compara con lo que la herramienta va a recibir. Texto común = contiene;
+  con `*`, `?` o `[` = comodín; empezando por `=` = exactamente ese valor. Sin nada, vale para todo.
+- **En tus palabras (opcional):** una nota para acordarte del porqué.
+
+Si dos reglas chocan, gana la más estricta: «No permitir nunca» le gana a «Preguntame antes», y esta a «Permitir». La
+decisión la toma código, no el modelo: un Bot no puede convencer a Ludus de saltarse una regla. Un Bot llamado por otro
+no puede pedir permiso: si algo necesita tu permiso, se lo dice al que lo llamó. Cada tarjeta, decisión y regla queda en
+la auditoría encadenada.
+
+## La shell
+
+Con `shell`, el Bot corre comandos (`/bin/sh -c`) en su carpeta de trabajo: ordenar archivos, contar líneas, convertir
+un CSV, usar `python3` o `git` si están instalados. Límites:
+
+- Arranca en su carpeta, con un entorno mínimo (`PATH`, `HOME` = su carpeta, `LANG`): no ve las variables del servidor
+  ni sus tokens, y no puede leerlas desde `/proc`.
+- Hasta `LUDUS_SHELL_SEG` segundos (60 por defecto); al vencer se corta el grupo de procesos entero. También tiene topes
+  de CPU, memoria (2 GB) y tamaño de archivo (20 MB). La salida vuelve recortada a 20.000 caracteres.
+- Corre con el mismo usuario sin privilegios que Ludus, en el mismo contenedor: no es una jaula. Por eso pregunta
+  por defecto. Dale «Siempre» solo a comandos que entiendas.
+- La auditoría guarda el comando (con los secretos tapados) y el código de salida.
+- `LUDUS_SHELL=0` la apaga. En Vercel está apagada.
 
 ## Su carpeta de trabajo
 
@@ -220,16 +263,20 @@ Sirve para mirar, no para trabajar.
   borrar) y `POST /bots/{id}/rutinas/{rutina}/probar?esperar=true`. `GET /rutinas/latido`: corre las que tocan.
 - `GET /bots/{id}/archivos`, `GET|PUT|DELETE /bots/{id}/archivos/{ruta}` (`PUT {contenido, agregar}`;
   `GET …?descargar=true` lo baja).
+- `GET|POST /bots/{id}/reglas`, `DELETE /bots/{id}/reglas/{regla}`: sus permisos.
+  `POST /bots/{id}/permisos/{mensaje}` `{decision: una_vez | siempre | negar, esperar}`: contestar una tarjeta de permiso.
 - MCP: `ludus_bots`, `ludus_bot_mensajes`, `ludus_bot_hablar`, `ludus_bot_elegir`, `ludus_bot_detener`,
   `ludus_bot_crear_cuenta`, `ludus_bot_rutinas`, `ludus_bot_guardar_rutina`, `ludus_bot_borrar_rutina`,
-  `ludus_bot_probar_rutina`, `ludus_bot_archivos`, `ludus_bot_escribir_archivo` y `ludus_bot_borrar_archivo`.
+  `ludus_bot_probar_rutina`, `ludus_bot_archivos`, `ludus_bot_escribir_archivo`, `ludus_bot_borrar_archivo`,
+  `ludus_bot_reglas`, `ludus_bot_guardar_regla`, `ludus_bot_borrar_regla` y `ludus_bot_permiso`. Por MCP los permisos
+  solo se endurecen: sin `LUDUS_MCP_PUEDE_APROBAR=1`, un agente puede crear reglas de preguntar o bloquear y negar
+  tarjetas, pero no permitir.
 
 ## Lo que sigue
 
-1. **Shell por Bot.** Comandos dentro de su carpeta, sin root y en un contenedor aparte, con aprobación.
+1. **Crear Bots desde el panel** y vincularles memoria, conectores y redes sin tocar JSON.
 2. **Disparadores.** Rutinas que arrancan por un webhook o una mención, no solo por horario.
-3. **Aprobaciones con reglas.** «Preguntame antes» y «Permitir solo», en tus palabras, antes de cada herramienta con
-   efecto. Si chocan, gana «Preguntame antes». Tarjetas de permitir una vez, siempre o negar, en la auditoría encadenada.
+3. **Shell en un contenedor aparte**, para darle más libertad sin compartir el de Ludus.
 4. **Un Computer por Bot.** Una pantalla y un perfil de navegador por Bot en la estación, en vivo, con takeover.
 5. **Más alcance.** Skills compartidos, disparadores por webhook, secretos que se completan en una página sin pasar por el
    modelo, y Telegram.

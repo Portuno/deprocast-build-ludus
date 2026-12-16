@@ -307,6 +307,8 @@ class Nube:
 
 
 def main() -> int:
+    from .shell import no_volcable
+    no_volcable()  # tiene las claves en su entorno: que un comando de la shell de un Bot no las lea en /proc
     e = os.environ.get
     n = Nube(repo=e("LUDUS_REPO", ""), rama=e("LUDUS_RAMA", "main"),
              dir=Path(e("LUDUS_CODIGO", "/data/codigo")), puerto=int(e("PORT", "3000")),
