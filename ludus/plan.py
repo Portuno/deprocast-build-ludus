@@ -7,7 +7,7 @@ persona que maneja Ludus, «ludus» es trabajo de código.
 from __future__ import annotations
 
 from . import bots, connections, cuentas, governance, memoria
-from .config import Settings, on_vercel
+from .config import Settings
 from .db import PENDING, Store
 from .models import Mode
 
@@ -70,10 +70,11 @@ def pendientes(store: Store, s: Settings, llm_real: bool) -> list[dict]:
                          ] if x)))
     if store.killed():
         out.append(_item("vos", 1, "El kill switch está activado", "Nada se genera ni se publica hasta apagarlo en Sistema."))
-    if on_vercel() and str(s.db_path).startswith("/tmp"):
-        out.append(_item("ludus", 2, "Base persistente para Ludus (fase 4)",
-                         "Hoy la base vive en /tmp: un reinicio borra modos, borradores y la confirmación de bios. "
-                         "Lo permanente va en tenants/*.json."))
+    if str(s.db_path).startswith("/tmp"):
+        out.append(_item("vos", 2, "Base persistente para Ludus",
+                         "Hoy la base vive en /tmp: un reinicio borra modos, borradores, chats, rutinas y archivos de "
+                         "los Bots. Llevá Ludus a una app de NaN (o a un servidor) con disco en /data: ver BOTS.md, "
+                         "«Dónde corre». Lo permanente de cada personaje va en tenants/*.json."))
     if not s.public_url:
         out.append(_item("vos", 3, "Definir LUDUS_PUBLIC_URL",
                          "Instagram necesita una URL pública para descargar las tarjetas."))

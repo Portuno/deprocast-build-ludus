@@ -1,0 +1,27 @@
+# Ludus completo (panel, API, MCP y los Bots) en un contenedor: NaN Builders (Apps), Docker Compose u otro.
+# Los Bots trabajan minutos seguidos y las rutinas necesitan un reloj: hace falta un proceso que siga vivo y una base
+# que no se borre, cosas que Vercel no da. La base y las carpetas de los Bots viven en /data (disco persistente).
+FROM python:3.13-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    LUDUS_DB=/data/ludus.db
+
+WORKDIR /app
+COPY pyproject.toml README.md app.py ./
+COPY ludus ./ludus
+COPY tenants ./tenants
+COPY deploy/servidor/arranque.sh /usr/local/bin/ludus-arranque
+RUN pip install --no-cache-dir . \
+ && useradd --system --uid 10001 --home /app ludus && mkdir -p /data && chown ludus:ludus /data \
+ && chmod 755 /usr/local/bin/ludus-arranque
+
+VOLUME ["/data"]
+# El puerto sale de PORT si la plataforma lo define; si no, 3000.
+EXPOSE 3000
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s \
+  CMD python -c "import os, urllib.request; urllib.request.urlopen('http://127.0.0.1:%s/health' % os.environ.get('PORT', '3000'), timeout=4)"
+
+# Arranca como root solo para dejarle /data al usuario ludus (un disco montado puede venir de root), y corre sin
+# privilegios. Un solo proceso: la cola de cada Bot vive en memoria.
+CMD ["ludus-arranque"]

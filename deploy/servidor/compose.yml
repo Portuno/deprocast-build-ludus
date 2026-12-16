@@ -12,7 +12,7 @@ services:
   ludus:
     build:
       context: ../..
-      dockerfile: deploy/servidor/Dockerfile
+      dockerfile: Dockerfile
     env_file: .env
     environment:
       LUDUS_ADMIN_TOKEN: "${LUDUS_ADMIN_TOKEN:?definí LUDUS_ADMIN_TOKEN en .env, el panel queda en internet}"
@@ -32,7 +32,7 @@ services:
 
   tunel-rapido:
     image: cloudflare/cloudflared:latest
-    command: ["tunnel", "--no-autoupdate", "--url", "http://ludus:8000"]
+    command: ["tunnel", "--no-autoupdate", "--url", "http://ludus:3000"]
     depends_on:
       ludus:
         condition: service_healthy

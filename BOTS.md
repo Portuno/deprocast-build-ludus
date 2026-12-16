@@ -149,11 +149,29 @@ pierde al reiniciar.
 
 ## Dónde corre
 
-Los Bots necesitan un proceso que siga vivo mientras trabajan y una base que no se borre. Vercel no da ninguna de las dos
-cosas. Por eso Ludus completo (panel, API, MCP y Bots) tiene su despliegue en Docker, con la base en un volumen y un túnel
-HTTPS de Cloudflare, igual que la estación del Computer:
+Los Bots necesitan un proceso que siga vivo mientras trabajan, un reloj para las rutinas y una base que no se borre.
+Vercel no da ninguna de las tres cosas. El repo trae un `Dockerfile` en la raíz que sirve tal cual en una app de NaN
+Builders o en cualquier máquina con Docker.
 
-En cualquier máquina con Docker (un VPS, una compu que quede prendida), desde el repo:
+### En NaN Builders (recomendado)
+
+1. NaN → *Apps* → *New App*: tu espacio, la instalación de GitHub y el repo `deprocast-build-ludus`. NaN construye el
+   `Dockerfile` de la raíz.
+2. Variables de la app (las mismas que en Vercel):
+   - `LUDUS_ADMIN_TOKEN`: el del panel, 24+ caracteres.
+   - `LUDUS_LLM_BASE_URL`, `LUDUS_LLM_API_KEY`, `LUDUS_WRITER_MODEL`, `LUDUS_AUDITOR_MODEL`: el escritor y el auditor.
+   - `LUDUS_NAN_API_KEY`: la de los Bots.
+   - `LUDUS_SECRET_DEPROCAST_DUENO`: la app «cuentas» de tu Deprocast.
+   - `LUDUS_PUBLIC_URL`: la dirección que NaN le da a la app (`https://…apps.nan.builders`).
+3. Disco persistente montado en `/data`, como el de tu Deprocast. Ahí viven la base, los chats, las rutinas y las
+   carpetas de los Bots. Sin disco, Ludus arranca igual pero lo avisa en los logs y en Plan: todo se pierde al reiniciar.
+
+El contenedor escucha en `PORT` si la plataforma lo define (si no, 3000), arranca como root solo para dejarle `/data` al
+usuario `ludus` y corre sin privilegios, en un solo proceso.
+
+### En una máquina con Docker
+
+En un VPS o una compu que quede prendida, desde el repo:
 
 ```bash
 ./deploy/servidor/instalar.sh
@@ -169,11 +187,13 @@ dirección. Todo queda en `deploy/servidor/.env` (permisos 600, fuera de git). D
 - `./deploy/servidor/instalar.sh url`: la dirección del túnel.
 - `./deploy/servidor/instalar.sh claves`: volver a cargar las claves.
 
-La base, los chats y las carpetas de los Bots viven en el volumen `ludus-data`; las rutinas corren con el reloj
-interno.
+La base, los chats y las carpetas de los Bots viven en el volumen `ludus-data`.
 
-En Vercel los Bots también contestan: el panel espera la respuesta en el mismo pedido. Pero la base vive en `/tmp`, así
-que se pierden los chats y los tokens cifrados con cada reinicio.
+### En Vercel
+
+Los Bots contestan (el panel espera la respuesta en el mismo pedido), pero la base vive en `/tmp`: cada reinicio borra
+chats, rutinas, archivos y tokens cifrados, y las rutinas solo corren si un cron externo llama a `/rutinas/latido`.
+Sirve para mirar, no para trabajar.
 
 ## API y MCP
 

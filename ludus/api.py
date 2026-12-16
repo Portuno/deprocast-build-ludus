@@ -459,7 +459,7 @@ def create_app(store: Store | None = None, llm: LLM | None = None, s: Settings |
         return {"kill_switch": store.killed(), "pending": len(store.list_drafts(PENDING)),
                 "audit_ok": store.verify_audit(), "auth": bool(s.admin_token),
                 "llm": "simulado" if isinstance(llm, FakeLLM) else "real",
-                "storage_ephemeral": on_vercel() and str(s.db_path).startswith("/tmp"),
+                "storage_ephemeral": str(s.db_path).startswith("/tmp"),
                 "computer_url": s.computer_url if s.computer_url.startswith("https://") else ""}
 
     @app.get("/audit", dependencies=[Depends(admin)])

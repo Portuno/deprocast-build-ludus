@@ -1,0 +1,12 @@
+.git
+.venv
+.vercel
+.claude
+**/__pycache__
+*.db
+*.db-*
+/bots/
+.env
+**/.env
+secrets*.json
+tests

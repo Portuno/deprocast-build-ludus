@@ -57,7 +57,7 @@ No se usan navegadores antidetect, proxies para esquivar detección ni scraping 
 - Rutinas (`ludus/rutinas.py`): las que propone un Bot nacen inactivas y solo el dueño las activa. Nada más seguido que `MIN_INTERVALO`. `tick` calcula la próxima antes de disparar (nunca se acumulan corridas) y saltea con kill switch o pausa.
 - Un Bot llamado por otro (`depth > 0`) tampoco programa rutinas ni borra archivos.
 - Herramienta nueva: va en `TOOLS`, con su `_t_<nombre>`, su fila en la tabla de BOTS.md y su test con `FakeNan` (`tests/test_bots.py` o `tests/test_rutinas_archivos.py`).
-- El panel corre un solo proceso (`--workers 1`): la cola vive en memoria.
+- El panel corre un solo proceso (`--workers 1`): la cola vive en memoria. El `Dockerfile` de la raíz sirve para NaN Builders y para `deploy/servidor/`: respeta `PORT` y guarda todo en `/data` (`deploy/servidor/arranque.sh`).
 
 ## Personajes
 
