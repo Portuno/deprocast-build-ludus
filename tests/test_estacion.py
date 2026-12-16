@@ -50,14 +50,33 @@ async def station(tmp_path, monkeypatch):
     monkeypatch.setenv("LUDUS_COMPUTER_DIR", str(tmp_path / "c"))
     st = estacion.Station(on_context=_route)
     sink = Sink()
-    await st.join(sink)
-    yield st, sink
+    await st.join(sink, "g")
+    yield Mirador(st, sink), sink
     await st.shutdown()
+
+
+class Mirador:
+    """Lo que hace un panel: mira un Computer y le manda órdenes."""
+
+    def __init__(self, st, sink):
+        self.st, self.sink = st, sink
+
+    async def handle(self, m):
+        await self.st.handle(self.sink, m)
+
+    def __getattr__(self, k):  # page, question, control… del Computer que mira
+        return getattr(self.st.sesion(self.st.mira[self.sink]), k)
+
+    def __setattr__(self, k, v):
+        if k in ("st", "sink"):
+            object.__setattr__(self, k, v)
+        else:
+            setattr(self.st, k, v)
 
 
 async def test_abre_y_transmite_la_pantalla(station):
     st, sink = station
-    await st.handle({"t": "abrir", "persona": "joaquin_galturn", "sitio": "linkedin"})
+    await st.handle({"t": "abrir", "persona": "g", "sitio": "linkedin"})
     assert sink.frames and sink.frames[-1][:3] == b"\xff\xd8\xff"  # JPEG
     assert sink.last("estado")["url"] == "https://www.linkedin.com/feed/"
     await st.handle({"t": "abrir", "persona": "g", "sitio": "linkedin", "url": "https://evil.example/"})
@@ -144,10 +163,16 @@ def test_websocket_pide_token_y_mismo_origen():
         with c.websocket_connect("/ws", headers={"origin": "https://malo.example"}) as ws:
             ws.receive_text()
     with c.websocket_connect("/ws") as ws:
-        ws.send_text(json.dumps({"t": "hola", "token": "secreto"}))
+        ws.send_text(json.dumps({"t": "hola", "token": "secreto", "persona": "nandu_perez"}))
         m = ws.receive_json()
-        assert m["t"] == "estado" and m["control"] == "libre"
+        assert m["t"] == "estado" and m["control"] == "libre" and m["persona"] == "nandu_perez"
         assert "forocoches" not in {s["sitio"] for s in m["sitios"]}
+        ws.send_text(json.dumps({"t": "mirar", "persona": "../otro"}))
+        assert "personaje inválido" in ws.receive_json()["texto"]
+    assert c.post("/leer", json={"persona": "g", "sitio": "linkedin"}).status_code == 401
+    assert c.post("/leer", json={"persona": "g", "sitio": "linkedin"}, headers={"authorization": "Bearer otro"}).status_code == 401
+    r = c.post("/leer", json={"persona": "g", "sitio": "x"}, headers={"authorization": "Bearer secreto"})
+    assert r.status_code == 409 and "un Bot no usa el Computer" in r.json()["error"]
 
 
 def test_token_obligatorio_fuera_de_esta_maquina(monkeypatch):
@@ -175,3 +200,51 @@ def test_detras_del_tunel_y_salud_para_el_panel():
         assert ws.receive_json()["t"] == "estado"
     assert estacion.origin_of("https://computer.example/algo#t=1") == "https://computer.example"
     assert estacion.origin_of("javascript:alert(1)") == ""
+
+
+async def test_un_computer_por_personaje(tmp_path, monkeypatch):
+    """Cada personaje tiene su Computer: lo que pasa en uno no llega a quien mira otro."""
+    pytest.importorskip("playwright.async_api")
+    monkeypatch.setenv("LUDUS_COMPUTER_DIR", str(tmp_path / "c"))
+    st = estacion.Station(on_context=_route, max_abiertas=1)
+    a, b = Sink(), Sink()
+    await st.join(a, "ana")
+    await st.join(b, "beto")
+    try:
+        await st.handle(a, {"t": "abrir", "sitio": "linkedin"})
+        assert a.frames and not b.frames
+        assert st.sesion("ana").state()["url"] and not st.sesion("beto").page
+        assert b.last("sesiones")["lista"][0]["persona"] == "ana"  # beto ve que ana tiene uno abierto
+        await st.handle(a, {"t": "tomar"})
+        assert st.sesion("ana").control == "humano" and st.sesion("beto").control == "libre"
+        # LinkedIn usa tu perfil para todos: mientras ana lo usa, beto no lo abre
+        await st.handle(b, {"t": "abrir", "sitio": "linkedin"})
+        assert "en uso en el Computer de ana" in b.last("error")["texto"]
+        await st.handle(a, {"t": "devolver"})
+        await st.handle(b, {"t": "abrir", "sitio": "linkedin"})  # libre: se cierra el de ana y abre el de beto
+        assert st.sesion("beto").page and not st.sesion("ana").ctx
+        # cambiar de Computer desde el mismo panel
+        await st.handle(a, {"t": "mirar", "persona": "beto"})
+        assert st.mira[a] == "beto" and a.last("estado")["persona"] == "beto"
+    finally:
+        await st.shutdown()
+
+
+async def test_ludus_pide_una_lectura_por_http(tmp_path, monkeypatch):
+    pytest.importorskip("playwright.async_api")
+    monkeypatch.setenv("LUDUS_COMPUTER_DIR", str(tmp_path / "c"))
+    st = estacion.Station(llm=ScriptLLM([("listo", "")]), model="m", on_context=_route)
+    sink = Sink()
+    await st.join(sink, "g")
+    try:
+        r = await st.leer("g", "linkedin", "https://www.linkedin.com/feed/", espera=20, pedido_por="Bot g")
+        assert r["resultado"] == "leido" and "Empezar" in r["lectura"]
+        assert any(m.get("texto") == "Lectura pedida por Bot g" for m in sink.json)
+        with pytest.raises(estacion.ComputerError, match="no es de LinkedIn"):
+            await st.leer("g", "linkedin", "https://evil.example/", espera=5)
+        # pide login: la lectura queda esperando que tomes el control y Ludus recibe «sigue»
+        st.llm = ScriptLLM([("listo", "")])
+        r = await st.leer("g", "linkedin", "https://www.linkedin.com/login", espera=1)
+        assert r["resultado"] == "sigue" and "tomes el control" in r["detalle"]
+    finally:
+        await st.shutdown()

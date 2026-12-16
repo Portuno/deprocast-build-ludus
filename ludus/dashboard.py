@@ -745,6 +745,21 @@ async function viewComputer(v) {
   if (saved) show();
 }
 
+// El Computer de un Bot, embebido: la estación abre solo el suyo (#p=…&fijo=1).
+function suComputer(b) {
+  const u = new URL(estacionURL(localStorage.getItem("ludus_estacion") || ""));
+  const t = new URLSearchParams(u.hash.slice(1)).get("t") || "";
+  u.hash = new URLSearchParams({ t, p: b.id, fijo: "1" }).toString();
+  const dlg = el("dialog", { class: "visor", style: { width: "min(1400px, 96vw)" } },
+    el("header", {}, el("b", { textContent: `Computer de ${b.nombre}` }), el("div", { class: "row" },
+      el("a", { href: u.href, target: "_blank", rel: "noopener", textContent: "Abrir en otra pestaña" }),
+      el("button", { textContent: "Cerrar", onclick: () => dlg.close() }))),
+    el("iframe", { src: u.href, title: `Computer de ${b.nombre}`, allow: "local-network-access; clipboard-read; clipboard-write",
+      style: { width: "100%", height: "80vh", border: "0", display: "block", background: "#14120f" } }));
+  dlg.onclose = () => dlg.remove();
+  document.body.append(dlg); dlg.showModal();
+}
+
 /* ---------- Sistema ---------- */
 async function viewSistema(v) {
   let m; try { m = await api("/mcp/info"); } catch (e) { return v.append(fail(e)); }
@@ -909,6 +924,11 @@ async function viewBots(v, pid) {
       ...acct.flat(),
       c.fuente !== "manual" ? el("button", { textContent: c.conectada ? "Rotar su token" : "Crear su cuenta", disabled: !(data.listo.cuentas.dueno && data.listo.cuentas.clave), title: "Desde tu cuenta, con el permiso «cuentas»", onclick: async e => {
         e.target.disabled = true; try { await api(`/bots/${cur.id}/cuenta`, { method: "POST" }); loadFicha(); } catch (err) { alert(err.message); e.target.disabled = false; } } }) : null,
+      el("h3", { textContent: "Su Computer", style: { marginTop: "18px" } }),
+      el("p", { class: "faint", textContent: "Su navegador en la estación, con sus sesiones. Lo ves en vivo, tomás el control y le contestás antes de cada envío." }),
+      estacionURL(localStorage.getItem("ludus_estacion") || "")
+        ? el("button", { textContent: "Abrir su Computer", onclick: () => suComputer(cur) })
+        : el("p", { class: "faint" }, "Primero conectá la estación en ", el("a", { href: "#/computer", textContent: "Computer →" })),
       el("details", { style: { marginTop: "16px" } }, el("summary", { textContent: "Su trabajo y sus topes" }), editBot()),
       el("p", { style: { marginTop: "12px" } }, el("a", { href: `#/p/${cur.id}/memoria`, textContent: "Su memoria →" }), " ", el("a", { href: `#/p/${cur.id}`, textContent: "Su expediente →" })));
   }

@@ -389,14 +389,16 @@ class LudusAPI:
 
 
 async def process_queue(api: LudusAPI, llm, model: str, open_page, *, takeover: Ask, confirm: Ask, limit: int = 3,
-                        gate=None, on_step=None) -> list[dict]:
-    """Publica con el Computer los borradores aprobados de canales con `via: computer`."""
+                        gate=None, on_step=None, persona: str = "") -> list[dict]:
+    """Publica con el Computer los borradores aprobados de canales con `via: computer` (de uno, con `persona`)."""
     if (await api.get("/status")).get("kill_switch"):
         return [{"resultado": "kill switch activo: no se hace nada"}]
     out: list[dict] = []
     for d in await api.get("/drafts", status="ready_manual"):
         if len(out) >= limit:
             break
+        if persona and d["persona_id"] != persona:
+            continue
         ficha = (await api.get(f"/personas/{d['persona_id']}"))["persona"]
         cfg = ficha["channels"].get(d["channel"], {})
         site = site_for(Channel(d["channel"]))

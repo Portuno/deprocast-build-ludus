@@ -35,7 +35,7 @@ from zoneinfo import ZoneInfo
 
 import httpx
 
-from . import archivos, cuentas, memoria, permisos, pipeline, rutinas, shell, vault
+from . import archivos, computer, cuentas, memoria, permisos, pipeline, rutinas, shell, vault
 from .config import Settings
 from .db import Store
 from .llm import BudgetedLLM
@@ -270,8 +270,15 @@ TOOLS = [
         {"nombre": {"type": "string"}, "cron": {"type": "string"},
          "tarea": {"type": "string", "description": "Lo que tenés que hacer cada vez, escrito como un pedido"}},
         ["nombre", "cron", "tarea"]),
+    _fn("computer_leer", "Lee una página en TU Computer: tu navegador en la estación, con tus sesiones iniciadas, en un "
+        "sitio donde el Computer puede actuar. Tu dueño lo ve en vivo; si pide login, lo hace él. Solo lee: no escribe, "
+        "no publica. Para páginas públicas usá leer_web. Pide permiso: explicá para qué en «para_que».",
+        {"sitio": {"type": "string", "enum": sorted(k for k, x in computer.SITES.items() if x.policy in computer.RUNNABLE)},
+         "url": {"type": "string", "description": "Una página de ese sitio; vacío = su inicio"},
+         "para_que": {"type": "string", "description": "En una frase, para tu dueño"}}, ["sitio"]),
 ]
 TOOL_NAMES = {t["function"]["name"] for t in TOOLS}
+SIN_COMPUTER = [t for t in TOOLS if t["function"]["name"] != "computer_leer"]
 
 
 class Card(Exception):
@@ -610,7 +617,7 @@ class Bots:
                 return CANCELLED
             self._guard(p)
             t0 = time.monotonic()
-            resp = await self.chat(model, convo, TOOLS)
+            resp = await self.chat(model, convo, TOOLS if self.computer() else SIN_COMPUTER)
             self._record(p.id, model, resp.get("usage") or {}, int((time.monotonic() - t0) * 1000))
             m = ((resp.get("choices") or [{}])[0]).get("message") or {}
             calls = m.get("tool_calls") or []
@@ -701,7 +708,9 @@ class Bots:
         regla = None
         if decision == "siempre":
             clave = permisos.CLAVE_SIEMPRE.get(d["herramienta"])
-            valor = str((d.get("args") or {}).get(clave, "")).strip() if clave else ""
+            valor = str((d.get("args") or {}).get(clave) or "").strip() if clave else ""
+            if clave and not valor:
+                raise BotError(f"«Siempre» necesita un {clave} concreto y este pedido no trae: usá «Permitir una vez»")
             regla = self.reglas.guardar(pid, "permitir", d["herramienta"], f"={valor}" if valor else "",
                                         "«Permitir siempre» desde una tarjeta", por=actor)
         self._set(mid, DONE, {**d, "decision": decision, "decidido_por": actor, "decidido": _iso(),
@@ -841,6 +850,41 @@ class Bots:
             return "No salió ningún borrador (sin canales habilitados, en pausa, kill switch o sin presupuesto)."
         return "Borradores (pasan por la puerta de Ludus; nada se publicó por esto solo si dice pending/shadowed):\n" + "\n".join(
             f"- {d['channel']}: {d['status']} (id {d['id']})" for d in drafts)
+
+    def computer(self) -> tuple[str, str] | None:
+        """(URL, token) de la estación del Computer, si Ludus la conoce."""
+        url, tok = self.s.computer_url, os.environ.get("LUDUS_COMPUTER_TOKEN", "")
+        return (url, tok) if url.startswith(("https://", "http://")) and len(tok) >= 24 else None
+
+    async def _t_computer_leer(self, p: Persona, a: dict, depth: int) -> str:
+        conf = self.computer()
+        if not conf:
+            return ("no tenés Computer conectado: tu dueño tiene que definir LUDUS_COMPUTER_URL y LUDUS_COMPUTER_TOKEN "
+                    "en Ludus (ver deploy/estacion)")
+        sitio, url = str(a.get("sitio", "")).strip(), str(a.get("url", "") or "").strip()
+        espera = max(30.0, min(240.0, self.minutos * 60 * 0.6))
+        body = {"persona": p.id, "sitio": sitio, "url": url or None, "espera": espera, "pedido_por": f"el Bot de {p.name}"}
+        try:
+            async with httpx.AsyncClient(timeout=espera + 30, transport=self.web) as c:
+                r = await c.post(conf[0] + "/leer", json=body, headers={"Authorization": f"Bearer {conf[1]}"})
+        except httpx.HTTPError as e:
+            return vault.redact(f"la estación del Computer no respondió ({type(e).__name__})")
+        if r.status_code == 401:
+            return "la estación rechazó el token: LUDUS_COMPUTER_TOKEN no coincide con el de la estación"
+        try:
+            d = r.json()
+        except ValueError:
+            return f"la estación respondió {r.status_code} sin datos"
+        self.store.audit(p.id, "bot_computer", None, {"sitio": sitio, "url": vault.redact(url)[:300],
+                                                      "resultado": str(d.get("resultado") or d.get("error", ""))[:80]})
+        if r.status_code >= 400:
+            return "no se pudo: " + vault.redact(str(d.get("error", r.status_code)))
+        if d.get("resultado") == "sigue":
+            return (f"tu Computer sigue {d.get('detalle', 'trabajando')}: decíselo a tu dueño (lo ve en tu ficha → "
+                    "«Su Computer») y volvé a intentar después")
+        if d.get("resultado") != "leido":
+            return f"no pude leerlo: {d.get('resultado')}{' · ' + d['error'] if d.get('error') else ''}"
+        return f"{d.get('url', '')}\n\n{d.get('lectura', '')}".strip()
 
     async def _t_leer_web(self, p: Persona, a: dict, depth: int) -> str:
         url = str(a.get("url", "")).strip()

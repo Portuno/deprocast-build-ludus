@@ -77,6 +77,7 @@ Detalles:
 | `ver_rutinas` | Sus rutinas, con horario y si están activas | No |
 | `programar_rutina` | Te propone una rutina. Queda en pausa hasta que la actives | No (hasta que la actives) |
 | `shell` | Corre un comando de shell dentro de su carpeta. Por defecto te pide permiso cada vez | En su carpeta |
+| `computer_leer` | Lee una página en [su Computer](#su-computer), con sus sesiones. Solo lee. Pide permiso | No |
 
 Antes de cada herramienta, Ludus mira tus [permisos](#permisos): si toca preguntarte, el Bot se frena y te muestra una
 tarjeta.
@@ -168,6 +169,18 @@ Quién las dispara depende de dónde corre Ludus:
 - **Reinicio seguro.** Si Ludus se reinicia mientras un Bot trabaja, esa tarea queda «interrumpida» y se avisa en el
   chat. No se repite sola: podría duplicar algo. Lo que estaba en cola sigue.
 - **Es un personaje de ficción operado con IA**, y si le preguntan, lo dice.
+
+## Su Computer
+
+Cada Bot tiene su Computer en la estación: su navegador, con su perfil y sus sesiones. Lo abrís desde Bots → su ficha
+→ «Abrir su Computer» (primero conectá la estación en la vista Computer; ver
+[deploy/estacion](deploy/estacion/README.md)). Ahí ves su pantalla en vivo, tomás el control para iniciar sesión,
+publicás lo aprobado por el Computer y le contestás antes de cada envío.
+
+Si Ludus tiene `LUDUS_COMPUTER_URL` y `LUDUS_COMPUTER_TOKEN` (el mismo de la estación), el Bot puede usar
+`computer_leer`: lee una página en su Computer, solo en sitios donde el Computer puede actuar. Pide permiso cada vez
+(«Siempre» lo permite solo para esa URL). El objetivo lo fija Ludus («leer esta página»), no el Bot: el Bot no le da instrucciones al
+agente del navegador, y en una lectura ese agente no escribe ni envía. Sin esas variables, la herramienta no aparece.
 
 ## Crear un Bot y vincularlo
 
@@ -294,8 +307,7 @@ Sirve para mirar, no para trabajar.
 
 1. **Disparadores.** Rutinas que arrancan por un webhook o una mención, no solo por horario.
 2. **Shell en un contenedor aparte**, para darle más libertad sin compartir el de Ludus.
-3. **Un Computer por Bot.** Una pantalla y un perfil de navegador por Bot en la estación, en vivo, con takeover.
-4. **Más alcance.** Skills compartidos, disparadores por webhook, secretos que se completan en una página sin pasar por el
+3. **Más alcance.** Skills compartidos, disparadores por webhook, secretos que se completan en una página sin pasar por el
    modelo, y Telegram.
-5. **Escritorio.** Una app (Tauri) que envuelve la misma web. Con tu permiso (por defecto, preguntando cada vez), los
+4. **Escritorio.** Una app (Tauri) que envuelve la misma web. Con tu permiso (por defecto, preguntando cada vez), los
    Bots usan tu propia compu.
