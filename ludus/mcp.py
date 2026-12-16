@@ -23,7 +23,7 @@ from .llm import BudgetedLLM, FakeLLM
 from .models import Channel, Decision, DecisionKind, Event, ManualPublication, Mode, MODE_STRICTNESS, Persona
 
 PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
-SERVER_INFO = {"name": "ludus", "title": "Ludus · personajes de Deprocast", "version": "0.7.0"}
+SERVER_INFO = {"name": "ludus", "title": "Ludus · personajes de Deprocast", "version": "0.8.0"}
 INSTRUCTIONS = (
     "Ludus es el edificio de Deprocast donde viven personajes de ficción declarados. "
     "Empieza con ludus_listar_personajes y ludus_ver_personaje. Para que un personaje escriba, "
@@ -67,6 +67,16 @@ COVERAGE: dict[str, str] = {
     "POST /bots/{pid}/opciones/{mid}": "ludus_bot_elegir",
     "POST /bots/{pid}/detener": "ludus_bot_detener",
     "POST /bots/{pid}/cuenta": "ludus_bot_crear_cuenta",
+    "GET /bots/{pid}/rutinas": "ludus_bot_rutinas",
+    "GET /rutinas/latido": "ludus_bot_rutinas",  # con latido=true
+    "POST /bots/{pid}/rutinas": "ludus_bot_guardar_rutina",
+    "POST /bots/{pid}/rutinas/{rid}": "ludus_bot_guardar_rutina",
+    "DELETE /bots/{pid}/rutinas/{rid}": "ludus_bot_borrar_rutina",
+    "POST /bots/{pid}/rutinas/{rid}/probar": "ludus_bot_probar_rutina",
+    "GET /bots/{pid}/archivos": "ludus_bot_archivos",
+    "GET /bots/{pid}/archivos/{ruta:path}": "ludus_bot_archivos",
+    "PUT /bots/{pid}/archivos/{ruta:path}": "ludus_bot_escribir_archivo",
+    "DELETE /bots/{pid}/archivos/{ruta:path}": "ludus_bot_borrar_archivo",
 }
 
 
@@ -260,6 +270,55 @@ def build_tools(store: Store, llm: BudgetedLLM, s: Settings, notify=None, engine
         except cuentas.CuentaError as e:
             raise ToolError(str(e)) from None
 
+    def bot_call(fn):
+        try:
+            return fn()
+        except (bots.BotError, ValueError) as e:  # ArchivoError y CronError son ValueError
+            raise ToolError(str(e)) from None
+
+    async def bot_rutinas(a):
+        if a.get("latido"):
+            return {"corrieron": await eng().heartbeat()}
+        persona_or_fail(a.get("persona_id", ""))
+        return {"rutinas": eng().routines(a["persona_id"])}
+
+    async def bot_guardar_rutina(a):
+        persona_or_fail(a["persona_id"])
+        data = {k: a.get(k) for k in ("nombre", "cron", "tarea", "activa")}
+        rid = int(a["rutina_id"]) if a.get("rutina_id") else None
+        return bot_call(lambda: eng().save_routine(a["persona_id"], data, actor=f"mcp:{a.get('agente', 'agente')}", rid=rid))
+
+    async def bot_borrar_rutina(a):
+        persona_or_fail(a["persona_id"])
+        return bot_call(lambda: eng().delete_routine(a["persona_id"], int(a["rutina_id"]), actor="mcp"))
+
+    async def bot_probar_rutina(a):
+        persona_or_fail(a["persona_id"])
+        e = eng()
+        m = bot_call(lambda: e.fire_routine(a["persona_id"], int(a["rutina_id"]), actor="mcp", manual=True))
+        await e.run(a["persona_id"])
+        return {"mensaje": m, "respuestas": [x for x in e.messages(a["persona_id"], after=m["id"])
+                                             if x["rol"] in (bots.BOT, bots.CARD, bots.SYSTEM)]}
+
+    async def bot_archivos(a):
+        persona_or_fail(a["persona_id"])
+        sp = eng().espacio(a["persona_id"])
+        if a.get("ruta"):
+            return bot_call(lambda: sp.leer(a["ruta"], int(a.get("desde") or 0)))
+        return {"archivos": sp.listar(), "uso": sp.uso()}
+
+    async def bot_escribir_archivo(a):
+        persona_or_fail(a["persona_id"])
+        r = bot_call(lambda: eng().espacio(a["persona_id"]).escribir(a["ruta"], a.get("contenido", ""), bool(a.get("agregar"))))
+        store.audit("mcp", "bot_archivo", f"{a['persona_id']}:{r['ruta']}", {"bytes": r["bytes"]})
+        return r
+
+    async def bot_borrar_archivo(a):
+        persona_or_fail(a["persona_id"])
+        r = bot_call(lambda: eng().espacio(a["persona_id"]).borrar(a["ruta"]))
+        store.audit("mcp", "bot_archivo_borrado", f"{a['persona_id']}:{a['ruta']}", {})
+        return r
+
     pid = {"persona_id": STR}
     tools = [
         Tool("ludus_estado", "Estado de Ludus", "Kill switch, pendientes, integridad de la auditoría y personajes.",
@@ -346,6 +405,28 @@ def build_tools(store: Store, llm: BudgetedLLM, s: Settings, notify=None, engine
              "Da de alta su cuenta de Deprocast desde la del dueño (o rota su token si ya existe), con su tope "
              "(bot.tope_deprocast). El token queda cifrado en Ludus y nunca se muestra.",
              _obj(pid, ["persona_id"]), bot_cuenta),
+        Tool("ludus_bot_rutinas", "Rutinas de un Bot", "Sus rutinas (horario, tarea, activa o propuesta por el Bot, "
+             "próxima corrida). Con latido=true (sin persona_id) corre las que ya tocan, como el cron.",
+             _obj(pid | {"latido": {"type": "boolean"}}), bot_rutinas),
+        Tool("ludus_bot_guardar_rutina", "Crear o editar una rutina",
+             "Una tarea que el Bot hace solo, con horario cron de 5 campos en su zona horaria (p. ej. «0 9 * * 1-5»). "
+             "Sin rutina_id la crea; con rutina_id la edita (activa=true activa una propuesta por el Bot). "
+             "Como mucho cada 10 minutos.",
+             _obj(pid | {"rutina_id": {"type": "integer"}, "nombre": STR, "cron": STR, "tarea": STR,
+                         "activa": {"type": "boolean"}, "agente": STR}, ["persona_id"]), bot_guardar_rutina),
+        Tool("ludus_bot_borrar_rutina", "Borrar una rutina", "Borra una rutina de un Bot.",
+             _obj(pid | {"rutina_id": {"type": "integer"}}, ["persona_id", "rutina_id"]), bot_borrar_rutina),
+        Tool("ludus_bot_probar_rutina", "Probar una rutina", "La corre ahora, sin cambiar su horario, y espera la respuesta.",
+             _obj(pid | {"rutina_id": {"type": "integer"}}, ["persona_id", "rutina_id"]), bot_probar_rutina),
+        Tool("ludus_bot_archivos", "Archivos de un Bot", "Sin ruta: lista su carpeta de trabajo. Con ruta: lee ese "
+             "archivo (por partes con desde).", _obj(pid | {"ruta": STR, "desde": {"type": "integer"}}, ["persona_id"]),
+             bot_archivos, True),
+        Tool("ludus_bot_escribir_archivo", "Escribir un archivo de un Bot",
+             "Deja un archivo de texto en su carpeta de trabajo (p. ej. un brief o datos para que trabaje).",
+             _obj(pid | {"ruta": STR, "contenido": STR, "agregar": {"type": "boolean"}}, ["persona_id", "ruta", "contenido"]),
+             bot_escribir_archivo),
+        Tool("ludus_bot_borrar_archivo", "Borrar un archivo de un Bot", "Borra un archivo o carpeta de su carpeta de trabajo.",
+             _obj(pid | {"ruta": STR}, ["persona_id", "ruta"]), bot_borrar_archivo),
     ]
     return {t.name: t for t in tools}
 

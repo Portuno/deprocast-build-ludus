@@ -35,7 +35,7 @@ from zoneinfo import ZoneInfo
 
 import httpx
 
-from . import cuentas, memoria, pipeline, vault
+from . import archivos, cuentas, memoria, pipeline, rutinas, vault
 from .config import Settings
 from .db import Store
 from .llm import BudgetedLLM
@@ -74,7 +74,7 @@ CREATE INDEX IF NOT EXISTS bot_llamadas_p ON bot_llamadas(persona_id, dia);
 """
 
 # Roles de un mensaje del chat
-USER, BOT, TOOL, PEER, SYSTEM, CARD = "user", "bot", "herramienta", "peer", "sistema", "opciones"
+USER, BOT, TOOL, PEER, SYSTEM, CARD, ROUTINE = "user", "bot", "herramienta", "peer", "sistema", "opciones", "rutina"
 # Estados de un pedido del dueño
 QUEUED, RUNNING, DONE, ERROR, INTERRUPTED, CANCELLED = "en_cola", "trabajando", "hecho", "error", "interrumpido", "cancelado"
 
@@ -246,6 +246,22 @@ TOOLS = [
         {"url": {"type": "string"}}, ["url"]),
     _fn("ver_ludus", "Tu estado en Ludus: modo, canales y tus borradores recientes (pendientes, publicados).",
         {}, []),
+    _fn("listar_archivos", "Lista los archivos de tu carpeta de trabajo (o de una subcarpeta).",
+        {"carpeta": {"type": "string"}}, []),
+    _fn("leer_archivo", "Lee un archivo de texto de tu carpeta. Si es largo, viene por partes: pedí la siguiente con «desde».",
+        {"ruta": {"type": "string"}, "desde": {"type": "integer"}}, ["ruta"]),
+    _fn("escribir_archivo", "Escribe un archivo de texto en tu carpeta de trabajo (borradores largos, listas, CSV, "
+        "informes). Con agregar=true suma al final. Tu dueño lo ve y lo baja desde el panel.",
+        {"ruta": {"type": "string", "description": "Relativa a tu carpeta, p. ej. «informes/semana-50.md»"},
+         "contenido": {"type": "string"}, "agregar": {"type": "boolean"}}, ["ruta", "contenido"]),
+    _fn("borrar_archivo", "Borra un archivo (o una carpeta) de tu carpeta de trabajo.",
+        {"ruta": {"type": "string"}}, ["ruta"]),
+    _fn("ver_rutinas", "Tus rutinas: qué hacés solo, cuándo, y cuáles esperan que tu dueño las active.", {}, []),
+    _fn("programar_rutina", "Propone una rutina: una tarea que vas a hacer solo con un horario (cron de 5 campos en tu "
+        "zona horaria, p. ej. «0 9 * * 1-5» = días hábiles a las 9). Queda en pausa hasta que tu dueño la active.",
+        {"nombre": {"type": "string"}, "cron": {"type": "string"},
+         "tarea": {"type": "string", "description": "Lo que tenés que hacer cada vez, escrito como un pedido"}},
+        ["nombre", "cron", "tarea"]),
 ]
 TOOL_NAMES = {t["function"]["name"] for t in TOOLS}
 
@@ -276,8 +292,13 @@ class Bots:
         self.cancel: set[str] = set()
         self.status: dict[str, str] = {}
         store.conn.executescript(SCHEMA)
+        store.conn.executescript(rutinas.SCHEMA)
+        self.files_root = archivos.base_dir(s.db_path)
         self.minutos = float(os.environ.get("LUDUS_BOT_MINUTOS", "5"))
         self.modelo = os.environ.get("LUDUS_BOT_MODEL", MODELO_DEFECTO)
+
+    def espacio(self, pid: str) -> archivos.Espacio:
+        return archivos.Espacio(self.files_root, pid)
 
     # ---------- equipo ----------
     def roster(self) -> list[Persona]:
@@ -509,6 +530,9 @@ class Bots:
             "- Tu memoria vive en tu cuenta de Deprocast: recordá antes de responder sobre algo ya hablado, y anotá lo "
             "que valga la pena guardar (decisiones, preferencias de tu dueño, lo que aprendiste, resultados).",
             "- Si necesitás que tu dueño elija entre caminos, usá preguntar_opciones.",
+            "- Tenés una carpeta de trabajo (escribir_archivo, leer_archivo): dejá ahí lo largo (informes, listas, "
+            "borradores) y en el chat contá lo esencial y en qué archivo quedó.",
+            "- Si algo conviene hacerlo solo y con horario, proponé una rutina (programar_rutina): tu dueño la activa.",
             "- Respondé corto y concreto, en el idioma de tu dueño. Nada de relleno.",
         ]
         if p.taboo_topics:
@@ -531,9 +555,9 @@ class Bots:
 
     def _history(self, pid: str, upto: int) -> list[dict]:
         rows = self.store.conn.execute(
-            "SELECT * FROM (SELECT * FROM bot_mensajes WHERE persona_id=? AND id<=? AND rol IN (?,?,?,?) "
+            "SELECT * FROM (SELECT * FROM bot_mensajes WHERE persona_id=? AND id<=? AND rol IN (?,?,?,?,?) "
             "AND estado NOT IN (?,?) ORDER BY id DESC LIMIT ?) ORDER BY id",
-            (pid, upto, USER, BOT, PEER, CARD, CANCELLED, QUEUED, HISTORIA)).fetchall()
+            (pid, upto, USER, BOT, PEER, CARD, ROUTINE, CANCELLED, QUEUED, HISTORIA)).fetchall()
         out: list[dict] = []
         for r in rows:
             m = self._msg(r)
@@ -541,6 +565,8 @@ class Bots:
                 out.append({"role": "user", "content": m["texto"]})
             elif m["rol"] == BOT:
                 out.append({"role": "assistant", "content": m["texto"]})
+            elif m["rol"] == ROUTINE:
+                out.append({"role": "user", "content": _rutina_texto(m)})
             elif m["rol"] == PEER:
                 who = (m["datos"] or {}).get("de", "otro Bot")
                 out.append({"role": "user", "content": f"[Mensaje de {who}, otro Bot del equipo, no tu dueño]\n{m['texto']}"})
@@ -550,8 +576,8 @@ class Bots:
         # el último pedido en cola recién pasó a trabajando: tiene que estar
         if not any(o["role"] == "user" for o in out[-1:]):
             row = self.store.conn.execute("SELECT * FROM bot_mensajes WHERE id=?", (upto,)).fetchone()
-            if row and row["rol"] in (USER, PEER):
-                out.append({"role": "user", "content": row["texto"]})
+            if row and row["rol"] in (USER, PEER, ROUTINE):
+                out.append({"role": "user", "content": _rutina_texto(self._msg(row)) if row["rol"] == ROUTINE else row["texto"]})
         return out
 
     async def _turn(self, p: Persona, msg: dict, depth: int = 0, peer: Persona | None = None) -> str:
@@ -590,6 +616,8 @@ class Bots:
                 except Card as c:
                     self._add(p.id, CARD, c.pregunta, datos={"pregunta": c.pregunta, "opciones": c.opciones})
                     return DONE
+                except (archivos.ArchivoError, BotError) as e:
+                    out, ok = f"no se pudo: {e}", False
                 except Exception as e:
                     out, ok = vault.redact(f"falló: {type(e).__name__}: {str(e)[:200]}"), False
                 self._add(p.id, TOOL, name, datos={"args": _resumen(args), "ok": ok, "resultado": out[:400]})
@@ -739,6 +767,46 @@ class Bots:
             return f"{title}\n{url}\n\n{body}".strip()
         return "demasiadas redirecciones"
 
+    async def _t_listar_archivos(self, p: Persona, a: dict, depth: int) -> str:
+        xs = self.espacio(p.id).listar(str(a.get("carpeta") or ""))
+        if not xs:
+            return "Tu carpeta está vacía."
+        return "\n".join(f"- {x['ruta']} ({_kb(x['bytes'])}, {x['modificado'][:16].replace('T', ' ')})" for x in xs[:200])
+
+    async def _t_leer_archivo(self, p: Persona, a: dict, depth: int) -> str:
+        r = self.espacio(p.id).leer(str(a.get("ruta", "")), int(a.get("desde") or 0), 20_000)
+        tail = f"\n…(sigue: pedí desde={r['desde'] + len(r['contenido'])} de {r['total']})" if r["sigue"] else ""
+        return r["contenido"] + tail
+
+    async def _t_escribir_archivo(self, p: Persona, a: dict, depth: int) -> str:
+        r = self.espacio(p.id).escribir(str(a.get("ruta", "")), str(a.get("contenido", "")), bool(a.get("agregar")))
+        self.store.audit(p.id, "bot_archivo", r["ruta"], {"bytes": r["bytes"], "agregar": bool(a.get("agregar"))})
+        self.bus.publish({"tipo": "archivos", "persona_id": p.id})
+        return f"Guardado «{r['ruta']}» ({_kb(r['bytes'])})."
+
+    async def _t_borrar_archivo(self, p: Persona, a: dict, depth: int) -> str:
+        if depth:
+            return "solo tu dueño puede pedirte que borres archivos"
+        r = self.espacio(p.id).borrar(str(a.get("ruta", "")))
+        self.store.audit(p.id, "bot_archivo_borrado", r["borrado"], {})
+        self.bus.publish({"tipo": "archivos", "persona_id": p.id})
+        return f"Borrado «{r['borrado']}»."
+
+    async def _t_ver_rutinas(self, p: Persona, a: dict, depth: int) -> str:
+        rs = self.routines(p.id)
+        if not rs:
+            return "No tenés rutinas."
+        return "\n".join(f"- #{r['id']} {r['nombre']}: {r['horario']} · {'activa' if r['activa'] else 'en pausa (la activa tu dueño)'}"
+                         f"{' · próxima ' + r['proxima'][:16] if r['activa'] and r['proxima'] else ''}\n  {r['tarea'][:200]}" for r in rs)
+
+    async def _t_programar_rutina(self, p: Persona, a: dict, depth: int) -> str:
+        if depth:
+            return "solo tu dueño puede pedirte que programes rutinas"
+        r = self.save_routine(p.id, {"nombre": a.get("nombre"), "cron": a.get("cron"), "tarea": a.get("tarea"), "activa": False},
+                              actor=p.id, propuesta_por=p.id)
+        return (f"Rutina #{r['id']} «{r['nombre']}» propuesta ({r['horario']}). Queda en pausa hasta que tu dueño la "
+                "active en el panel: avisale.")
+
     async def _t_ver_ludus(self, p: Persona, a: dict, depth: int) -> str:
         drafts = self.store.list_drafts(persona_id=p.id)[:10]
         chans = [f"{ch.value}{'' if c.enabled else ' (apagado)'}" for ch, c in p.channels.items()]
@@ -747,16 +815,131 @@ class Bots:
         lines += [f"- {d['created_at'][:16]} {d['channel']} · {d['status']}: {' '.join(d['body'])[:140]}" for d in drafts]
         return "\n".join(lines if drafts else lines[:-1] + ["Sin borradores todavía."])
 
+    # ---------- rutinas ----------
+    def _routine_row(self, r) -> dict:
+        d = dict(r)
+        d["activa"] = bool(d["activa"])
+        d["horario"] = rutinas.describe(d["cron"])
+        p = self.store.get_persona(d["persona_id"])
+        d["zona"] = p.timezone if p else "UTC"
+        return d
+
+    def routines(self, pid: str) -> list[dict]:
+        rows = self.store.conn.execute("SELECT * FROM bot_rutinas WHERE persona_id=? ORDER BY id", (pid,)).fetchall()
+        return [self._routine_row(r) for r in rows]
+
+    def routine(self, pid: str, rid: int) -> dict:
+        r = self.store.conn.execute("SELECT * FROM bot_rutinas WHERE id=? AND persona_id=?", (rid, pid)).fetchone()
+        if not r:
+            raise BotError("esa rutina no existe")
+        return self._routine_row(r)
+
+    def save_routine(self, pid: str, data: dict, actor: str = "operador", rid: int | None = None,
+                     propuesta_por: str | None = None) -> dict:
+        p = self._persona(pid)
+        prev = self.routine(pid, rid) if rid else None
+        nombre = str(data.get("nombre") if data.get("nombre") is not None else (prev or {}).get("nombre", "")).strip()[:80]
+        tarea = str(data.get("tarea") if data.get("tarea") is not None else (prev or {}).get("tarea", "")).strip()[:MAX_TEXTO]
+        expr = str(data.get("cron") if data.get("cron") is not None else (prev or {}).get("cron", "")).strip()
+        activa = bool(data["activa"]) if data.get("activa") is not None else bool((prev or {}).get("activa", True))
+        if not nombre or not tarea:
+            raise BotError("la rutina necesita nombre y tarea")
+        try:
+            cron = rutinas.check(expr, p.timezone)
+        except rutinas.CronError as e:
+            raise BotError(str(e)) from None
+        tz = rutinas.tz_of(p.timezone)
+        proxima = rutinas.iso(cron.next(datetime.now(tz))) if activa else None
+        if prev:
+            self.store.conn.execute("UPDATE bot_rutinas SET nombre=?, cron=?, tarea=?, activa=?, proxima=? WHERE id=?",
+                                    (nombre, cron.expr, tarea, int(activa), proxima, rid))
+        else:
+            n = self.store.conn.execute("SELECT COUNT(*) FROM bot_rutinas WHERE persona_id=?", (pid,)).fetchone()[0]
+            if n >= rutinas.MAX_RUTINAS:
+                raise BotError(f"ya hay {rutinas.MAX_RUTINAS} rutinas: borrá alguna")
+            rid = self.store.conn.execute(
+                "INSERT INTO bot_rutinas(persona_id, nombre, cron, tarea, activa, propuesta_por, creada, proxima)"
+                " VALUES(?,?,?,?,?,?,?,?)", (pid, nombre, cron.expr, tarea, int(activa), propuesta_por, _iso(), proxima)).lastrowid
+        self.store.conn.commit()
+        accion = "rutina_propuesta" if propuesta_por else ("rutina_editada" if prev else "rutina_creada")
+        if prev and activa and not prev["activa"]:
+            accion = "rutina_activada"
+        self.store.audit(actor, accion, pid, {"rutina": rid, "nombre": nombre, "cron": cron.expr, "activa": activa})
+        self.bus.publish({"tipo": "rutinas", "persona_id": pid})
+        return self.routine(pid, rid)
+
+    def delete_routine(self, pid: str, rid: int, actor: str = "operador") -> dict:
+        r = self.routine(pid, rid)
+        self.store.conn.execute("DELETE FROM bot_rutinas WHERE id=?", (rid,))
+        self.store.conn.commit()
+        self.store.audit(actor, "rutina_borrada", pid, {"rutina": rid, "nombre": r["nombre"]})
+        self.bus.publish({"tipo": "rutinas", "persona_id": pid})
+        return {"borrada": rid}
+
+    def fire_routine(self, pid: str, rid: int, actor: str = "rutina", manual: bool = False) -> dict:
+        """Pone la tarea de la rutina en la cola del Bot (la atiende run)."""
+        r = self.routine(pid, rid)
+        m = self._add(pid, ROUTINE, r["tarea"], QUEUED, {"rutina": rid, "nombre": r["nombre"], "manual": manual})
+        self.store.conn.execute("UPDATE bot_rutinas SET ultima=?, corridas=corridas+1 WHERE id=?", (_iso(), rid))
+        self.store.conn.commit()
+        self.store.audit(actor, "rutina_corrida", pid, {"rutina": rid, "mensaje": m["id"], "manual": manual})
+        return m
+
+    def tick(self, now: datetime | None = None) -> list[str]:
+        """Encola las rutinas activas que ya tocan y les calcula la próxima. Devuelve los Bots con trabajo."""
+        now = now or _now()
+        due = self.store.conn.execute(
+            "SELECT * FROM bot_rutinas WHERE activa=1 AND proxima IS NOT NULL AND proxima<=?", (rutinas.iso(now),)).fetchall()
+        pids: list[str] = []
+        for r in due:
+            p = self.store.get_persona(r["persona_id"])
+            if not p or not p.bot.activo:
+                continue
+            tz = rutinas.tz_of(p.timezone)
+            try:
+                nxt = rutinas.iso(rutinas.Cron(r["cron"]).next(now.astimezone(tz)))
+            except rutinas.CronError:
+                nxt = None
+            # Primero la próxima (aunque esta falle, no se repite en el próximo ciclo).
+            self.store.conn.execute("UPDATE bot_rutinas SET proxima=? WHERE id=?", (nxt, r["id"]))
+            self.store.conn.commit()
+            if self.store.killed() or p.mode == Mode.PAUSED:
+                self.store.audit("sistema", "rutina_salteada", p.id, {"rutina": r["id"], "motivo": "kill switch o pausa"})
+                continue
+            self.fire_routine(p.id, r["id"])
+            if p.id not in pids:
+                pids.append(p.id)
+        return pids
+
+    async def heartbeat(self, now: datetime | None = None) -> list[str]:
+        """Encola lo que toca y lo trabaja (para el latido de Vercel: espera a que terminen)."""
+        pids = self.tick(now)
+        await asyncio.gather(*(self.run(pid) for pid in pids))
+        return pids
+
+    async def scheduler(self, every: float = 30.0) -> None:
+        """El ciclo del servidor: cada `every` segundos, las rutinas que tocan (cada Bot en su cola)."""
+        while True:
+            try:
+                for pid in self.tick():
+                    asyncio.create_task(self.run(pid))
+            except Exception as e:  # el ciclo no se cae nunca
+                self.store.audit("sistema", "rutinas_error", None, {"error": vault.redact(str(e)[:200])})
+            await asyncio.sleep(every)
+
     # ---------- lo que ve el panel ----------
     async def summary(self, p: Persona, con_deprocast: bool = False) -> dict:
         prim = self.primary()
         auto = cuentas.public(p.id)
         manual = memoria.manual_creds(p) is not None
         out = {
-            "id": p.id, "nombre": p.name, "epiteto": p.epithet, "trabajo": p.bot.trabajo, "modo": p.mode.value,
+            "id": p.id, "nombre": p.name, "epiteto": p.epithet, "trabajo": p.bot.trabajo, "zona": p.timezone, "modo": p.mode.value,
             "primario": bool(prim and prim.id == p.id), "modelo": p.bot.modelo or self.modelo,
             "apariencia": p.appearance.model_dump(), **self.state_of(p.id),
             "gasto": {**self.spend(p.id), "tope_dia": p.bot.tope_dia},
+            "rutinas": {"activas": sum(1 for r in self.routines(p.id) if r["activa"]),
+                        "propuestas": sum(1 for r in self.routines(p.id) if not r["activa"] and r["propuesta_por"])},
+            "archivos": self.espacio(p.id).uso(),
             "cuenta": {"conectada": memoria.creds_for(p) is not None,
                        "fuente": "manual" if manual else ("automatica" if auto else None),
                        "automatica": auto, "tope_deprocast": p.bot.tope_deprocast},
@@ -769,6 +952,16 @@ class Bots:
             except Exception as e:
                 out["cuenta"]["error"] = vault.redact(f"{type(e).__name__}: {str(e)[:120]}")
         return out
+
+
+def _kb(n: int) -> str:
+    return f"{n} B" if n < 1024 else f"{n / 1024:.1f} KB"
+
+
+def _rutina_texto(m: dict) -> str:
+    d = m.get("datos") or {}
+    return (f"[Rutina «{d.get('nombre', '')}», que programó tu dueño. Hacela y dejá el resultado en el chat; si es "
+            f"largo, en un archivo. Nadie te está mirando en este momento: no hagas preguntas que frenen el trabajo.]\n{m['texto']}")
 
 
 def _resumen(args: dict | None) -> dict:

@@ -114,7 +114,7 @@ Cada personaje se describe en su ficha (`tenants/*.json`) con estos campos: `epi
 
 ## MCP: Ludus para otros agentes
 
-Ludus es un servidor MCP (transporte Streamable HTTP) en `POST /mcp`. Tiene 25 herramientas: `ludus_estado`, `ludus_plan`, `ludus_listar_personajes`, `ludus_ver_personaje`, `ludus_guardar_personaje`, `ludus_sincronizar_personajes`, `ludus_cambiar_modo`, `ludus_diario`, `ludus_conexiones`, `ludus_probar_conexion`, `ludus_memoria`, `ludus_sincronizar_memoria`, `ludus_encargar`, `ludus_listar_borradores`, `ludus_decidir`, `ludus_marcar_publicado`, `ludus_retirar`, `ludus_kill_switch`, `ludus_auditoria`, y las de los Bots: `ludus_bots`, `ludus_bot_mensajes`, `ludus_bot_hablar`, `ludus_bot_elegir`, `ludus_bot_detener` y `ludus_bot_crear_cuenta`.
+Ludus es un servidor MCP (transporte Streamable HTTP) en `POST /mcp`. Tiene 32 herramientas: `ludus_estado`, `ludus_plan`, `ludus_listar_personajes`, `ludus_ver_personaje`, `ludus_guardar_personaje`, `ludus_sincronizar_personajes`, `ludus_cambiar_modo`, `ludus_diario`, `ludus_conexiones`, `ludus_probar_conexion`, `ludus_memoria`, `ludus_sincronizar_memoria`, `ludus_encargar`, `ludus_listar_borradores`, `ludus_decidir`, `ludus_marcar_publicado`, `ludus_retirar`, `ludus_kill_switch`, `ludus_auditoria`, y las de los Bots: `ludus_bots`, `ludus_bot_mensajes`, `ludus_bot_hablar`, `ludus_bot_elegir`, `ludus_bot_detener`, `ludus_bot_crear_cuenta`, `ludus_bot_rutinas`, `ludus_bot_guardar_rutina`, `ludus_bot_borrar_rutina`, `ludus_bot_probar_rutina`, `ludus_bot_archivos`, `ludus_bot_escribir_archivo` y `ludus_bot_borrar_archivo`.
 
 ```bash
 claude mcp add --transport http ludus https://TU-DOMINIO/mcp --header "Authorization: Bearer TU_TOKEN"
@@ -174,7 +174,7 @@ Cada personaje tiene su propia cuenta en Deprocast, con su tope diario de tokens
 
 ## Bots
 
-Los personajes también trabajan para vos. Cada uno es un Bot con su chat (vista **Bots**), su trabajo, una cola de tareas y herramientas: recordar y anotar en su memoria de Deprocast, consultar a su Mastropiero, preguntarle a otro Bot, mostrarte opciones, leer páginas públicas y proponer publicaciones, que pasan por la puerta de Ludus como cualquier otra.
+Los personajes también trabajan para vos. Cada uno es un Bot con su chat (vista **Bots**), su trabajo, una cola de tareas y herramientas: recordar y anotar en su memoria de Deprocast, consultar a su Mastropiero, preguntarle a otro Bot, mostrarte opciones, leer páginas públicas, trabajar en su propia carpeta de archivos y proponer publicaciones, que pasan por la puerta de Ludus como cualquier otra. Además tienen rutinas: tareas con horario (cron) que hacen solas.
 
 Gasta créditos de NaN Builders de dos bolsillos, cada uno con su tope:
 
@@ -211,7 +211,7 @@ El pie de foto lo escribe el personaje, con hasta 2200 caracteres y sin enlaces.
 - `GET /connections` y `GET /personas/{id}/connections`: muestran el registro de redes y el estado de cada puerta. `GET /connections/matrix` da la matriz completa. `GET /plan` da las fases y los pendientes. `POST /personas/{id}/connections/{canal}/check` prueba una credencial.
 - `POST /mcp`: servidor MCP. `GET /retratos/{clave}.svg`: retratos de los personajes.
 - `GET /personas/{id}/memoria`, `POST /personas/{id}/memoria/probar` y `POST /personas/{id}/memoria/sincronizar`: su memoria en Deprocast.
-- `GET /bots`, `GET /bots/{id}`, `GET|POST /bots/{id}/mensajes`, `POST /bots/{id}/opciones/{mensaje}`, `POST /bots/{id}/detener`, `POST /bots/{id}/cuenta` y `GET /bots/eventos` (SSE): los Bots ([BOTS.md](BOTS.md)).
+- `GET /bots`, `GET /bots/{id}`, `GET|POST /bots/{id}/mensajes`, `POST /bots/{id}/opciones/{mensaje}`, `POST /bots/{id}/detener`, `POST /bots/{id}/cuenta`, `GET /bots/eventos` (SSE), `/bots/{id}/rutinas[/{rutina}[/probar]]`, `/bots/{id}/archivos[/{ruta}]` y `GET /rutinas/latido`: los Bots ([BOTS.md](BOTS.md)).
 - `GET /personas/{id}/agreement`: devuelve el acuerdo entre auditor y humano y los tokens gastados hoy.
 - `POST /drafts/{id}/retract`: retira una publicación.
 - `POST /killswitch`, `GET /status`, `GET /audit`.

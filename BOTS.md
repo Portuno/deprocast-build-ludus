@@ -67,6 +67,48 @@ Detalles:
 | `proponer_publicacion` | Lanza el pipeline de Ludus. En SHADOW no sale nunca; en SUPERVISED espera tu aprobación | Solo por la puerta |
 | `leer_web` | Lee una página pública. Rechaza direcciones internas, también después de una redirección | No |
 | `ver_ludus` | Su modo, sus canales y sus borradores recientes | No |
+| `listar_archivos` | Lo que hay en su carpeta de trabajo | No |
+| `leer_archivo` | Lee un archivo de su carpeta, por partes si es largo | No |
+| `escribir_archivo` | Crea, reemplaza o agrega al final de un archivo de texto de su carpeta | En su carpeta |
+| `borrar_archivo` | Borra un archivo de su carpeta. Si lo llamó otro Bot, no puede | En su carpeta |
+| `ver_rutinas` | Sus rutinas, con horario y si están activas | No |
+| `programar_rutina` | Te propone una rutina. Queda en pausa hasta que la actives | No (hasta que la actives) |
+
+## Su carpeta de trabajo
+
+Cada Bot tiene una carpeta propia para borradores, informes y notas: solo texto (UTF-8), hasta 1 MB por archivo, 500
+archivos y 50 MB en total. Las rutas son relativas a su carpeta: no se aceptan `..`, rutas absolutas, archivos ocultos
+ni enlaces. Un Bot no ve la carpeta de otro.
+
+En el panel (Bots → su ficha → «Su carpeta») ves qué escribió, lo abrís, lo descargás, lo borrás o le subís un archivo
+de texto. La descarga sale como `text/plain` adjunto con `nosniff` y `sandbox`: aunque guarde HTML, el navegador no lo
+ejecuta.
+
+La carpeta vive en `LUDUS_BOTS_DIR` o, si no está definida, en `bots/` junto a la base. En Docker es el volumen `/data`.
+En Vercel está en `/tmp` y se pierde con cada reinicio.
+
+## Rutinas
+
+Una rutina es una tarea con horario: «de lunes a viernes a las 9, revisá las noticias del puerto y anotalas en
+`informes/puerto.md`». Cuando toca, le llega al Bot como un mensaje tuyo marcado «⏰ Rutina», y la hace como cualquier
+otro pedido, con las mismas reglas y topes.
+
+- **Horario:** cron de 5 campos (minuto, hora, día del mes, mes, día de la semana) en la zona horaria del personaje.
+  Ejemplos: `0 9 * * 1-5`, `30 8 * * *`, `0 10 * * 1`. También `@diaria`, `@semanal`, `@mensual`, `@hora`. No más
+  seguido que cada 10 minutos. Hasta 20 por Bot.
+- **Quién las crea:** vos, desde Bots → su ficha → «Nueva rutina» (o por API o MCP). El Bot también puede proponerte
+  una con `programar_rutina`, pero queda en pausa hasta que vos la actives. Un Bot llamado por otro no puede.
+- **Probar ahora:** la corre en el momento sin cambiar su horario.
+- **Si Ludus estuvo apagado,** al volver corre una sola vez lo que se perdió y sigue con el próximo horario: no se
+  acumulan corridas.
+- **Kill switch y pausa:** la rutina se saltea y queda en la auditoría (`rutina_salteada`).
+
+Quién las dispara depende de dónde corre Ludus:
+
+- **En Docker (o cualquier servidor):** un reloj interno revisa cada 30 segundos. Se apaga con `LUDUS_RUTINAS=0`.
+- **En Vercel:** no hay proceso vivo. Un cron externo tiene que llamar a `GET /rutinas/latido` con
+  `Authorization: Bearer <CRON_SECRET>` (o el token del panel). Vercel Cron manda ese encabezado solo si definís
+  `CRON_SECRET`; en el plan Hobby solo corre una vez por día, así que para rutinas de verdad conviene el servidor.
 
 ## Reglas
 
@@ -124,13 +166,18 @@ que se pierden los chats y los tokens cifrados con cada reinicio.
 - `POST /bots/{id}/opciones/{mensaje}` `{opcion}`: contestar una tarjeta. `POST /bots/{id}/detener`.
 - `POST /bots/{id}/cuenta`: crear o rotar su cuenta de Deprocast.
 - `GET /bots/eventos`: en vivo (SSE). El panel lo lee con `fetch` para mandar el token.
-- MCP: `ludus_bots`, `ludus_bot_mensajes`, `ludus_bot_hablar`, `ludus_bot_elegir`, `ludus_bot_detener` y
-  `ludus_bot_crear_cuenta`.
+- `GET|POST /bots/{id}/rutinas`, `POST|DELETE /bots/{id}/rutinas/{rutina}` (editar, activar o pausar con `{activa}`,
+  borrar) y `POST /bots/{id}/rutinas/{rutina}/probar?esperar=true`. `GET /rutinas/latido`: corre las que tocan.
+- `GET /bots/{id}/archivos`, `GET|PUT|DELETE /bots/{id}/archivos/{ruta}` (`PUT {contenido, agregar}`;
+  `GET …?descargar=true` lo baja).
+- MCP: `ludus_bots`, `ludus_bot_mensajes`, `ludus_bot_hablar`, `ludus_bot_elegir`, `ludus_bot_detener`,
+  `ludus_bot_crear_cuenta`, `ludus_bot_rutinas`, `ludus_bot_guardar_rutina`, `ludus_bot_borrar_rutina`,
+  `ludus_bot_probar_rutina`, `ludus_bot_archivos`, `ludus_bot_escribir_archivo` y `ludus_bot_borrar_archivo`.
 
 ## Lo que sigue
 
-1. **Herramientas de trabajo.** Archivos y shell en un espacio de trabajo por Bot (sin root, dentro del contenedor).
-2. **Rutinas.** Tareas programadas por Bot (cron), creadas por vos o por el mismo Bot, con «probar ahora».
+1. **Shell por Bot.** Comandos dentro de su carpeta, sin root y en un contenedor aparte, con aprobación.
+2. **Disparadores.** Rutinas que arrancan por un webhook o una mención, no solo por horario.
 3. **Aprobaciones con reglas.** «Preguntame antes» y «Permitir solo», en tus palabras, antes de cada herramienta con
    efecto. Si chocan, gana «Preguntame antes». Tarjetas de permitir una vez, siempre o negar, en la auditoría encadenada.
 4. **Un Computer por Bot.** Una pantalla y un perfil de navegador por Bot en la estación, en vivo, con takeover.

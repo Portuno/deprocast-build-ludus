@@ -1,17 +1,19 @@
 """API de Ludus (FastAPI) + panel de revisión en /."""
 from __future__ import annotations
 
+import asyncio
 import hmac
 import os
+from contextlib import asynccontextmanager
 
 import httpx
 
 from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Request
-from fastapi.responses import HTMLResponse, JSONResponse, Response, StreamingResponse
+from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, Response, StreamingResponse
 from pydantic import BaseModel
 
 from . import dashboard as dashboard_page
-from . import bots, cards, computer, connections, cuentas, governance, mcp, memoria, personas, pipeline, plan, seed, telegram, vault
+from . import archivos, bots, cards, computer, connections, cuentas, governance, mcp, memoria, personas, pipeline, plan, seed, telegram, vault
 from .portraits import PORTRAITS
 from .config import Settings, get_settings, on_vercel
 from .db import PENDING, Store
@@ -36,6 +38,20 @@ class BotMessage(BaseModel):
     actor: str = "operador"
 
 
+class RoutineIn(BaseModel):
+    nombre: str | None = None
+    cron: str | None = None  # 5 campos, en la zona horaria del personaje
+    tarea: str | None = None
+    activa: bool | None = None
+    actor: str = "operador"
+
+
+class FileIn(BaseModel):
+    contenido: str
+    agregar: bool = False
+    actor: str = "operador"
+
+
 class BotChoice(BaseModel):
     opcion: str
     esperar: bool = False
@@ -57,7 +73,17 @@ def create_app(store: Store | None = None, llm: LLM | None = None, s: Settings |
         chat = bots.NanChat(nan_base, nan_key) if nan_key else None
     engine = bots.Bots(store, chat, bllm, s, notify)
     engine.recover()  # lo que corría cuando se cortó: se avisa y no se repite
-    app = FastAPI(title="Ludus", version=mcp.SERVER_INFO["version"])
+    @asynccontextmanager
+    async def lifespan(_: FastAPI):
+        # Las rutinas: en el servidor, un ciclo interno; en Vercel no hay fondo (GET /rutinas/latido).
+        task = None
+        if not on_vercel() and os.environ.get("LUDUS_RUTINAS", "1") != "0":
+            task = asyncio.create_task(engine.scheduler())
+        yield
+        if task:
+            task.cancel()
+
+    app = FastAPI(title="Ludus", version=mcp.SERVER_INFO["version"], lifespan=lifespan)
     app.state.bots = engine
     mcp_tools = mcp.build_tools(store, bllm, s, notify, engine=engine)
     mcp_token = os.environ.get("LUDUS_MCP_TOKEN") or s.admin_token
@@ -312,6 +338,115 @@ def create_app(store: Store | None = None, llm: LLM | None = None, s: Settings |
         except cuentas.CuentaError as e:
             _bot_error(e)
 
+    # ---------- rutinas de los Bots ----------
+    def _bot_or_404(pid: str):
+        p = store.get_persona(pid) or _404()
+        if not p.bot.activo:
+            _404()
+        return p
+
+    @app.get("/bots/{pid}/rutinas", dependencies=[Depends(admin)])
+    def bot_routines(pid: str):
+        _bot_or_404(pid)
+        return {"rutinas": engine.routines(pid)}
+
+    @app.post("/bots/{pid}/rutinas", dependencies=[Depends(admin)])
+    def bot_routine_new(pid: str, body: RoutineIn):
+        _bot_or_404(pid)
+        try:
+            return engine.save_routine(pid, body.model_dump(exclude={"actor"}), actor=body.actor)
+        except bots.BotError as e:
+            _bot_error(e)
+
+    @app.post("/bots/{pid}/rutinas/{rid}", dependencies=[Depends(admin)])
+    def bot_routine_edit(pid: str, rid: int, body: RoutineIn):
+        _bot_or_404(pid)
+        try:
+            return engine.save_routine(pid, body.model_dump(exclude={"actor"}), actor=body.actor, rid=rid)
+        except bots.BotError as e:
+            _bot_error(e)
+
+    @app.delete("/bots/{pid}/rutinas/{rid}", dependencies=[Depends(admin)])
+    def bot_routine_delete(pid: str, rid: int):
+        _bot_or_404(pid)
+        try:
+            return engine.delete_routine(pid, rid)
+        except bots.BotError as e:
+            _bot_error(e)
+
+    @app.post("/bots/{pid}/rutinas/{rid}/probar", dependencies=[Depends(admin)])
+    async def bot_routine_try(pid: str, rid: int, tasks: BackgroundTasks, esperar: bool = False):
+        """La corre ahora (sin cambiar su horario)."""
+        _bot_or_404(pid)
+        try:
+            m = engine.fire_routine(pid, rid, actor="operador", manual=True)
+        except bots.BotError as e:
+            _bot_error(e)
+        if esperar or on_vercel():
+            await engine.run(pid)
+            return {"mensaje": m, "respuestas": [x for x in engine.messages(pid, after=m["id"])
+                                                 if x["rol"] in (bots.BOT, bots.CARD, bots.SYSTEM)]}
+        tasks.add_task(engine.run, pid)
+        return {"mensaje": m}
+
+    @app.get("/rutinas/latido")
+    async def routines_heartbeat(authorization: str = Header(default="")):
+        """Para un cron externo (Vercel Cron manda «Bearer CRON_SECRET»): corre las rutinas que tocan."""
+        secret = os.environ.get("CRON_SECRET", "")
+        ok = (bool(secret) and hmac.compare_digest(authorization, f"Bearer {secret}")) or not s.admin_token \
+            or hmac.compare_digest(authorization, f"Bearer {s.admin_token}")
+        if not ok:
+            raise HTTPException(401, "token inválido")
+        return {"corrieron": await engine.heartbeat()}
+
+    # ---------- archivos de los Bots ----------
+    def _files(pid: str) -> archivos.Espacio:
+        _bot_or_404(pid)
+        return engine.espacio(pid)
+
+    @app.get("/bots/{pid}/archivos", dependencies=[Depends(admin)])
+    def bot_files(pid: str):
+        e = _files(pid)
+        return {"archivos": e.listar(), "uso": e.uso()}
+
+    @app.get("/bots/{pid}/archivos/{ruta:path}", dependencies=[Depends(admin)])
+    def bot_file(pid: str, ruta: str, desde: int = 0, descargar: bool = False):
+        e = _files(pid)
+        try:
+            if descargar:
+                p = e._path(ruta)
+                if not p.is_file():
+                    raise archivos.ArchivoError(f"no existe «{ruta}»")
+                # Siempre como texto y adjunto: lo escribe un Bot y nunca se interpreta como página.
+                return PlainTextResponse(p.read_text("utf-8", errors="replace"), headers={
+                    "Content-Disposition": f"attachment; filename*=UTF-8''{_quote(p.name)}",
+                    "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "sandbox"})
+            return e.leer(ruta, desde)
+        except archivos.ArchivoError as err:
+            raise HTTPException(404 if "no existe" in str(err) else 400, str(err))
+
+    @app.put("/bots/{pid}/archivos/{ruta:path}", dependencies=[Depends(admin)])
+    def bot_file_write(pid: str, ruta: str, body: FileIn):
+        e = _files(pid)
+        try:
+            r = e.escribir(ruta, body.contenido, body.agregar)
+        except archivos.ArchivoError as err:
+            raise HTTPException(400, str(err))
+        store.audit(body.actor, "bot_archivo", f"{pid}:{r['ruta']}", {"bytes": r["bytes"]})
+        engine.bus.publish({"tipo": "archivos", "persona_id": pid})
+        return r
+
+    @app.delete("/bots/{pid}/archivos/{ruta:path}", dependencies=[Depends(admin)])
+    def bot_file_delete(pid: str, ruta: str):
+        e = _files(pid)
+        try:
+            r = e.borrar(ruta)
+        except archivos.ArchivoError as err:
+            raise HTTPException(404 if "no existe" in str(err) else 400, str(err))
+        store.audit("operador", "bot_archivo_borrado", f"{pid}:{ruta}", {})
+        engine.bus.publish({"tipo": "archivos", "persona_id": pid})
+        return r
+
     # ---------- control ----------
     @app.post("/killswitch", dependencies=[Depends(admin)])
     def killswitch(body: KillSwitch):
@@ -359,6 +494,11 @@ def seed_if_empty(store: Store, s: Settings) -> None:
         personas.sync_dir(store, s.tenants_dir)
     if not store.list_personas():
         personas.upsert(store, Persona.model_validate(seed.GALTURN), actor="seed")
+
+
+def _quote(name: str) -> str:
+    from urllib.parse import quote
+    return quote(name, safe="")
 
 
 def _404():

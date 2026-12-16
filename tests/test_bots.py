@@ -373,7 +373,7 @@ def test_mcp_hablar_con_un_bot(tmp_path, monkeypatch):
     assert out["mensaje"]["datos"]["actor"] == "mcp:claude"
     assert rpc("ludus_bots", {})["primario"] == "galturn"
     assert [m["rol"] for m in rpc("ludus_bot_mensajes", {"persona_id": "galturn"})["mensajes"]] == ["user", "bot"]
-    assert mcp.SERVER_INFO["version"] == "0.7.0"
+    assert mcp.SERVER_INFO["version"] == "0.8.0"
 
 
 def test_herramienta_desconocida_y_argumentos_rotos_no_cortan(tmp_path, monkeypatch):

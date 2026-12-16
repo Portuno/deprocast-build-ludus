@@ -117,6 +117,19 @@ HTML = r"""<!DOCTYPE html>
   .msg.herramienta { align-self:flex-start; font-size:12px; color:var(--faint); padding:0 4px }
   .msg.sistema { align-self:center; color:var(--warn); font-size:13px; text-align:center }
   .msg.opciones { align-self:flex-start; background:var(--bg2); border:1px solid color-mix(in srgb, var(--gold) 45%, var(--line)) }
+  .msg.rutina { align-self:flex-end; border:1px dashed color-mix(in srgb, var(--gold) 60%, var(--line)); background:none }
+  .msg.rutina .rtag { display:block; font-size:12px; color:var(--gold); margin-bottom:3px }
+  .ficha h4 { margin:18px 0 6px; font-family:var(--serif); font-weight:500; font-size:17px; display:flex; justify-content:space-between; align-items:baseline }
+  .ficha .item { border-top:1px solid var(--line); padding:8px 0; font-size:14px }
+  .ficha .item b { font-weight:600 } .ficha .item .row { gap:6px; margin-top:6px } .ficha .item button { padding:3px 9px; font-size:12px }
+  .ficha .item.propuesta { border-left:3px solid var(--warn); padding-left:8px }
+  .ficha .file { display:flex; justify-content:space-between; gap:8px; align-items:center; font-size:13px; border-top:1px solid var(--line); padding:5px 0 }
+  .ficha .file a { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; cursor:pointer }
+  .ficha .file button { padding:2px 7px; font-size:12px }
+  dialog.visor { width:min(860px, 92vw); max-height:86vh; border:1px solid var(--line); border-radius:14px; background:var(--card); color:inherit; padding:0 }
+  dialog.visor::backdrop { background:rgba(0,0,0,.55) }
+  dialog.visor header { display:flex; justify-content:space-between; gap:10px; align-items:center; padding:12px 16px; border-bottom:1px solid var(--line) }
+  dialog.visor pre { margin:0; padding:16px; overflow:auto; max-height:70vh; white-space:pre-wrap; overflow-wrap:anywhere; font-size:13px }
   .msg .meta { display:block; font-size:11px; color:var(--faint); margin-top:4px }
   .msg.opciones .row { margin-top:8px } .msg.opciones button.on { background:var(--acc); color:#16130a; border-color:var(--acc) }
   .composer { border-top:1px solid var(--line); padding:12px; display:flex; gap:8px; align-items:flex-end }
@@ -642,14 +655,16 @@ async function viewBots(v, pid) {
     try {
       if (data.listo.esperar) typing.textContent = `${cur.nombre} está trabajando…`;
       const r = await api(`/bots/${cur.id}/mensajes`, { method: "POST", body: JSON.stringify({ texto, actor: "panel", esperar: data.listo.esperar }) });
-      addMsg(r.mensaje); if (data.listo.esperar) { await refresh(); loadFicha(); } else poll();
+      addMsg(r.mensaje); if (data.listo.esperar) { await refresh(); loadFicha(); loadRutinas(); loadArchivos(); } else poll();
     } catch (e) { input.value = texto; alert(e.message); }
   };
   input.onkeydown = e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } };
   const chat = el("div", { class: "card chat", "--c": color(asP(cur)) },
     el("div", { class: "chathead" }, el("div", {}, el("h3", { textContent: cur.nombre }), el("div", { class: "faint", textContent: cur.trabajo || "Sin trabajo definido: ponéselo en su ficha (bot.trabajo)." }))),
     log, typing, el("div", { class: "composer" }, input, el("button", { class: "primary", textContent: "Enviar", onclick: send }), stopBtn));
-  const ficha = el("div", { class: "card ficha" }, el("p", { class: "faint", textContent: "Cargando su ficha…" }));
+  const fichaMain = el("div", {}, el("p", { class: "faint", textContent: "Cargando su ficha…" }));
+  const rutBox = el("div", { id: "rutinas" }), fileBox = el("div", { id: "archivos" });
+  const ficha = el("div", { class: "card ficha" }, fichaMain, rutBox, fileBox);
   v.append(el("h2", { textContent: "Bots" }),
     el("p", { class: "lede", textContent: "Tus personajes trabajando para vos. Cada uno gasta créditos de NaN contra su propio tope, y tiene su cuenta de Deprocast con su memoria. Nada sale hacia afuera sin pasar por la puerta de Ludus." }),
     warns.length ? el("div", { class: "banner" }, el("ul", {}, warns.map(w => el("li", { textContent: w })))) : null,
@@ -662,6 +677,8 @@ async function viewBots(v, pid) {
     if (m.rol === "opciones") return el("div", { class: "msg opciones" }, el("div", { textContent: m.texto }),
       el("div", { class: "row" }, (d.opciones || []).map(o => el("button", { textContent: o, class: d.elegida === o ? "on" : "", disabled: !!d.elegida, onclick: async () => {
         try { const r = await api(`/bots/${cur.id}/opciones/${m.id}`, { method: "POST", body: JSON.stringify({ opcion: o, actor: "panel", esperar: data.listo.esperar }) }); addMsg(r.mensaje); if (data.listo.esperar) await refresh(); else poll(); } catch (e) { alert(e.message); } } }))));
+    if (m.rol === "rutina") return el("div", { class: "msg rutina" }, el("span", { class: "rtag", textContent: `⏰ Rutina «${d.nombre || "?"}»` + (d.manual ? " · probada a mano" : "") }),
+      el("span", { textContent: m.texto }), el("span", { class: "meta", textContent: new Date(m.creado).toLocaleTimeString("es-AR", { hour: "2-digit", minute: "2-digit" }) + (m.estado !== "hecho" ? ` · ${m.estado.replace("_", " ")}` : "") }));
     const who = m.rol === "peer" ? `de ${d.de || "otro Bot"} · ` : "";
     const st = m.rol === "user" && m.estado !== "hecho" ? ` · ${m.estado.replace("_", " ")}` : "";
     return el("div", { class: "msg " + m.rol }, el("span", { textContent: m.texto }), el("span", { class: "meta", textContent: who + new Date(m.creado).toLocaleTimeString("es-AR", { hour: "2-digit", minute: "2-digit" }) + st }));
@@ -683,14 +700,14 @@ async function viewBots(v, pid) {
   let polling = null;
   function poll() { if (polling || botLive) return; polling = setInterval(async () => { if ((await refresh()) === "libre") { clearInterval(polling); polling = null; } }, 2000); }
   async function loadFicha() {
-    let b; try { b = await api(`/bots/${cur.id}`); } catch (e) { return ficha.replaceChildren(fail(e)); }
+    let b; try { b = await api(`/bots/${cur.id}`); } catch (e) { return fichaMain.replaceChildren(fail(e)); }
     const g = b.gasto, c = b.cuenta, dg = c.gasto || {};
     const acct = c.conectada
       ? [el("div", { class: "kv" }, el("span", { textContent: "Cuenta" }), el("span", { textContent: c.fuente === "manual" ? "a mano" : `automática · #${(c.automatica || {}).cuenta_id}` })),
          dg.tope_dia !== undefined ? [el("div", { class: "kv" }, el("span", { textContent: "Tokens hoy en Deprocast" }), el("span", { textContent: `${miles(dg.tokens_hoy)} / ${dg.tope_dia ? miles(dg.tope_dia) : "∞"}` })), meter(dg.tokens_hoy, dg.tope_dia)] : null,
          c.error ? el("p", { class: "faint", textContent: "No contestó: " + c.error }) : null]
       : [el("p", { class: "muted", textContent: "Todavía sin cuenta de Deprocast: trabaja sin memoria." })];
-    ficha.replaceChildren(
+    fichaMain.replaceChildren(
       el("h3", { textContent: "Créditos de NaN" }), el("p", { class: "faint", textContent: `API directa · ${b.modelo}` }),
       el("div", { class: "kv" }, el("span", { textContent: "Tokens hoy" }), el("span", { textContent: `${miles(g.tokens_hoy)} / ${g.tope_dia ? miles(g.tope_dia) : "∞"}` })), meter(g.tokens_hoy, g.tope_dia),
       el("div", { class: "kv" }, el("span", { textContent: "Créditos hoy" }), el("span", { textContent: g.creditos_hoy.toLocaleString("es-AR") })),
@@ -702,6 +719,76 @@ async function viewBots(v, pid) {
         e.target.disabled = true; try { await api(`/bots/${cur.id}/cuenta`, { method: "POST" }); loadFicha(); } catch (err) { alert(err.message); e.target.disabled = false; } } }) : null,
       el("details", { style: { marginTop: "16px" } }, el("summary", { textContent: "Su trabajo y sus topes" }), editBot()),
       el("p", { style: { marginTop: "12px" } }, el("a", { href: `#/p/${cur.id}/memoria`, textContent: "Su memoria →" }), " ", el("a", { href: `#/p/${cur.id}`, textContent: "Su expediente →" })));
+  }
+  const cuando = iso => iso ? new Date(iso).toLocaleString("es-AR", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "—";
+  async function loadRutinas() {
+    let r; try { r = (await api(`/bots/${cur.id}/rutinas`)).rutinas; } catch (e) { return rutBox.replaceChildren(fail(e)); }
+    const act = async (fn, btn) => { if (btn) btn.disabled = true; try { await fn(); } catch (e) { alert(e.message); } loadRutinas(); };
+    const items = r.map(x => el("div", { class: "item" + (!x.activa && x.propuesta_por ? " propuesta" : "") },
+      el("div", {}, el("b", { textContent: x.nombre }), " · ", el("span", { class: "muted", textContent: x.horario, title: "Hora de " + x.zona })),
+      el("div", { class: "faint", textContent: x.tarea.length > 160 ? x.tarea.slice(0, 160) + "…" : x.tarea, title: x.tarea }),
+      el("div", { class: "faint", textContent: x.activa ? `Próxima: ${cuando(x.proxima)} (tu hora) · corrió ${x.corridas} ${x.corridas === 1 ? "vez" : "veces"}`
+        : x.propuesta_por ? `La propuso ${x.propuesta_por === cur.id ? cur.nombre : x.propuesta_por}: no corre hasta que la actives.` : "En pausa." }),
+      el("div", { class: "row" },
+        el("button", { class: x.activa ? "" : "primary", textContent: x.activa ? "Pausar" : "Activar", onclick: e => act(() => api(`/bots/${cur.id}/rutinas/${x.id}`, { method: "POST", body: JSON.stringify({ activa: !x.activa, actor: "panel" }) }), e.target) }),
+        el("button", { textContent: "Probar ahora", title: "La corre ya, sin cambiar su horario", onclick: e => act(async () => {
+          const out = await api(`/bots/${cur.id}/rutinas/${x.id}/probar?esperar=${data.listo.esperar}`, { method: "POST" });
+          addMsg(out.mensaje); if (data.listo.esperar) await refresh(); else poll(); }, e.target) }),
+        el("button", { class: "danger", textContent: "Borrar", onclick: e => { if (confirm(`¿Borrar la rutina «${x.nombre}»?`)) act(() => api(`/bots/${cur.id}/rutinas/${x.id}`, { method: "DELETE" }), e.target); } }))));
+    const f = { nombre: el("input", { placeholder: "Nombre (ej.: Ronda de la mañana)", maxLength: 80 }),
+      cron: el("input", { placeholder: "0 9 * * 1-5", value: "0 9 * * 1-5" }),
+      tarea: el("textarea", { placeholder: "Qué tiene que hacer cada vez, como se lo pedirías en el chat" }) };
+    rutBox.replaceChildren(
+      el("h4", {}, el("span", { textContent: "Rutinas" }), el("small", { class: "faint", textContent: `${r.filter(x => x.activa).length} activas` })),
+      ...(r.length ? items : [el("p", { class: "faint", textContent: "Tareas que hace solo, con horario. También puede proponerte una: queda en pausa hasta que la actives." })]),
+      el("details", {}, el("summary", { textContent: "Nueva rutina" }),
+        el("label", { class: "f", textContent: "Nombre" }), f.nombre,
+        el("label", { class: "f", textContent: `Horario (cron: minuto hora día mes día-de-semana, hora de ${cur.zona || "su zona"})` }), f.cron,
+        el("p", { class: "faint", textContent: "0 9 * * 1-5 = lunes a viernes 9:00 · 30 8 * * * = todos los días 8:30 · 0 10 * * 1 = lunes 10:00. Cada 10 minutos como mucho." }),
+        el("label", { class: "f", textContent: "Tarea" }), f.tarea,
+        el("button", { class: "primary", textContent: "Guardar rutina", style: { marginTop: "8px" }, onclick: e => act(() =>
+          api(`/bots/${cur.id}/rutinas`, { method: "POST", body: JSON.stringify({ nombre: f.nombre.value.trim(), cron: f.cron.value.trim(), tarea: f.tarea.value.trim(), actor: "panel" }) }), e.target) })));
+  }
+  const rutaUrl = ruta => `/bots/${cur.id}/archivos/` + ruta.split("/").map(encodeURIComponent).join("/");
+  const peso = n => n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1048576).toFixed(1)} MB`;
+  async function bajar(ruta) {
+    try {
+      const r = await fetch(rutaUrl(ruta) + "?descargar=true", { headers: { Authorization: "Bearer " + tok() } });
+      if (!r.ok) throw new Error("HTTP " + r.status);
+      const a = el("a", { href: URL.createObjectURL(await r.blob()), download: ruta.split("/").pop() });
+      document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    } catch (e) { alert(e.message); }
+  }
+  async function ver(ruta) {
+    let r; try { r = await api(rutaUrl(ruta)); } catch (e) { return alert(e.message); }
+    const dlg = el("dialog", { class: "visor" },
+      el("header", {}, el("b", { textContent: r.ruta }), el("div", { class: "row" },
+        el("button", { textContent: "Descargar", onclick: () => bajar(r.ruta) }),
+        el("button", { textContent: "Cerrar", onclick: () => dlg.close() }))),
+      r.sigue ? el("p", { class: "faint", style: { padding: "8px 16px 0" }, textContent: `Muestra ${miles(r.contenido.length)} de ${miles(r.total)} caracteres: descargalo para verlo entero.` }) : null,
+      el("pre", { textContent: r.contenido }));
+    dlg.onclose = () => dlg.remove();
+    document.body.append(dlg); dlg.showModal();
+  }
+  async function loadArchivos() {
+    let r; try { r = await api(`/bots/${cur.id}/archivos`); } catch (e) { return fileBox.replaceChildren(fail(e)); }
+    const up = el("input", { type: "file", style: { display: "none" }, onchange: async () => {
+      const file = up.files[0]; up.value = ""; if (!file) return;
+      if (file.size > 1048576) return alert("Hasta 1 MB por archivo.");
+      try { await api(rutaUrl(file.name), { method: "PUT", body: JSON.stringify({ contenido: await file.text(), actor: "panel" }) }); } catch (e) { alert(e.message); }
+      loadArchivos(); } });
+    const u = r.uso;
+    fileBox.replaceChildren(
+      el("h4", {}, el("span", { textContent: "Su carpeta" }), el("small", { class: "faint", textContent: `${u.archivos} · ${peso(u.bytes)}` })),
+      ...(r.archivos.length ? r.archivos.map(x => el("div", { class: "file" },
+        el("a", { textContent: x.ruta, title: `${x.ruta} · ${peso(x.bytes)} · ${cuando(x.modificado)}`, onclick: () => ver(x.ruta) }),
+        el("span", { class: "row", style: { flexWrap: "nowrap", gap: "4px" } }, el("small", { class: "faint", textContent: peso(x.bytes) }),
+          el("button", { textContent: "↓", title: "Descargar", onclick: () => bajar(x.ruta) }),
+          el("button", { class: "danger", textContent: "×", title: "Borrar", onclick: async () => {
+            if (!confirm(`¿Borrar «${x.ruta}»?`)) return;
+            try { await api(rutaUrl(x.ruta), { method: "DELETE" }); } catch (e) { alert(e.message); } loadArchivos(); } }))))
+        : [el("p", { class: "faint", textContent: "Vacía. Acá guarda borradores, informes y notas de su trabajo (solo texto)." })]),
+      up, el("button", { textContent: "Subirle un archivo de texto", style: { marginTop: "8px" }, onclick: () => up.click() }));
   }
   function editBot() {
     const f = { trabajo: el("textarea", { value: cur.trabajo || "", placeholder: "Qué hace para vos, en una o dos frases" }),
@@ -725,7 +812,7 @@ async function viewBots(v, pid) {
   }
   await refresh(true);
   if (!seen.size) log.append(el("p", { class: "empty", id: "chat-vacio", textContent: `Todavía no hablaron. Pedile algo de su trabajo: ${cur.nombre} recuerda con su memoria de Deprocast, consulta a los demás Bots y te propone publicaciones que pasan por tu aprobación.` }));
-  log.scrollTop = log.scrollHeight; loadFicha(); input.focus();
+  log.scrollTop = log.scrollHeight; loadFicha(); loadRutinas(); loadArchivos(); input.focus();
   // En vivo: SSE leído con fetch (lleva el token). Si se corta, queda el sondeo mientras trabaja.
   if (botLive) botLive.abort();
   const ctl = new AbortController(); botLive = ctl;
@@ -746,6 +833,8 @@ async function viewBots(v, pid) {
           if (ev.tipo === "mensaje") addMsg(ev.mensaje);
           if (ev.tipo === "estado") { typing.textContent = ev.estado === "trabajando" ? `${cur.nombre} está ${ev.detalle || "trabajando"}…` : ""; if (ev.estado === "libre") loadFicha(); }
           if (ev.tipo === "resync") refresh(true);
+          if (ev.tipo === "rutinas") loadRutinas();
+          if (ev.tipo === "archivos") loadArchivos();
         }
       }
     } catch {}
