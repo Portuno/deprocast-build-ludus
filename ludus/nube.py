@@ -293,10 +293,12 @@ class Nube:
                 if not h:
                     return 0
                 try:
-                    return h.wait(20)
+                    rc = h.wait(20)
                 except subprocess.TimeoutExpired:
                     h.kill()
-                    return h.wait()
+                    rc = h.wait()
+                # uvicorn sale «por la señal» (-15) después de cerrar bien: una parada pedida es salida normal.
+                return 0 if rc < 0 else rc
             self.vigilar()
             if self.repo and self.sano and time.monotonic() >= proxima:
                 self.actualizar()

@@ -182,3 +182,14 @@ def test_limpia_y_arma_el_entorno(tmp_path):
     env = n.env()
     assert env["LUDUS_COMMIT"] == SHA2 and env["PYTHONPATH"].split(":") == [str(n.codigo), str(n.codigo / "_deps")]
     assert nube.Nube("no es un repo", "main", tmp_path, 1, 0, 0).repo == ""
+
+
+def test_parada_pedida_sale_con_cero(tmp_path, monkeypatch):
+    n = make(tmp_path)
+    n.repo = ""
+    n.correr()
+    n.saliendo = True
+    n.hijo.terminate()
+    monkeypatch.setattr(n, "correr", lambda: None)
+    monkeypatch.setattr(nube.signal, "signal", lambda *a: None)
+    assert n.principal() == 0
