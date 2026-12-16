@@ -97,8 +97,14 @@ HTML = r"""<!DOCTYPE html>
   details summary { cursor:pointer } details[open] summary { margin-bottom:8px }
 
   /* bots */
-  .bots { display:grid; grid-template-columns:230px minmax(0,1fr) 270px; gap:16px; align-items:start }
-  .bots aside { display:flex; flex-direction:column; gap:4px }
+  body.wide main { max-width:1520px; padding-bottom:12px }
+  .botshead { display:flex; align-items:baseline; gap:14px; flex-wrap:wrap; margin-bottom:10px }
+  .botshead h2 { margin:0 } .botshead .lede { margin:0; font-size:14px; max-width:none }
+  .botsview .banner { margin-bottom:10px }
+  .bots { display:grid; grid-template-columns:220px minmax(0,1fr) 300px; gap:14px; align-items:stretch; min-height:420px }
+  .bots > * { min-height:0 }
+  .bots aside { display:flex; flex-direction:column; gap:4px; overflow:auto }
+  .bots .ficha { overflow:auto }
   .botitem { display:flex; gap:10px; align-items:center; padding:8px; border-radius:12px; cursor:pointer; border:1px solid transparent; text-align:left; background:none; width:100% }
   .botitem:hover { border-color:var(--line) } .botitem.on { background:var(--card); border-color:color-mix(in srgb, var(--c) 45%, var(--line)) }
   .botitem .portrait { width:38px; height:50px; border-radius:8px } .botitem .portrait .glyph { font-size:18px }
@@ -107,9 +113,18 @@ HTML = r"""<!DOCTYPE html>
   .sdot { display:inline-block; width:8px; height:8px; border-radius:50%; background:var(--faint); margin-right:6px; vertical-align:middle }
   .sdot.trabajando { background:var(--ok); animation:pulse 1.2s infinite } .sdot.en_cola { background:var(--warn) }
   @keyframes pulse { 50% { opacity:.35 } }
-  .chat { display:flex; flex-direction:column; min-height:62vh; padding:0; overflow:hidden }
+  .chat { display:flex; flex-direction:column; padding:0; overflow:hidden }
   .chathead { padding:14px 18px; border-bottom:1px solid var(--line); display:flex; gap:12px; align-items:center }
-  .chatlog { flex:1; overflow:auto; max-height:60vh; min-height:40vh; padding:16px 18px; display:flex; flex-direction:column; gap:10px }
+  .chatlog { flex:1; overflow:auto; min-height:0; padding:16px 18px; display:flex; flex-direction:column; gap:10px }
+  .toolgroup { align-self:flex-start; max-width:88%; font-size:12px; color:var(--faint); border-left:2px solid var(--line); padding-left:8px }
+  .toolgroup > summary { cursor:pointer; list-style:none; padding:2px 0; user-select:none }
+  .toolgroup > summary::-webkit-details-marker, .tool > summary::-webkit-details-marker { display:none }
+  .toolgroup > summary::before { content:"▸ "; } .toolgroup[open] > summary::before { content:"▾ "; }
+  .toolgroup .bad { color:var(--bad) }
+  .tool { margin:4px 0 4px 10px } .tool > summary { cursor:pointer; list-style:none; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+  .tool > summary::before { content:"› "; } .tool[open] > summary::before { content:"⌄ "; }
+  .tool pre { margin:4px 0 6px; padding:8px 10px; background:var(--bg2); border-radius:8px; white-space:pre-wrap; overflow-wrap:anywhere; max-height:300px; overflow:auto; font-size:12px; color:var(--muted) }
+  .tool .k { color:var(--muted); font-weight:600; margin-top:4px }
   .msg { max-width:82%; padding:9px 13px; border-radius:14px; white-space:pre-wrap; overflow-wrap:anywhere }
   .msg.user { align-self:flex-end; background:color-mix(in srgb, var(--gold) 16%, var(--card)); border-bottom-right-radius:4px }
   .msg.bot { align-self:flex-start; background:var(--bg2); border-bottom-left-radius:4px }
@@ -138,7 +153,7 @@ HTML = r"""<!DOCTYPE html>
   .ficha .kv { display:flex; justify-content:space-between; gap:8px; font-size:14px; padding:3px 0 } .ficha .kv span:first-child { color:var(--muted) }
   .meter { height:6px; border-radius:4px; background:var(--bg2); overflow:hidden; margin:4px 0 10px } .meter i { display:block; height:100%; background:var(--ok) }
   .meter i.warn { background:var(--warn) } .meter i.bad { background:var(--bad) }
-  @media (max-width:980px) { .bots { grid-template-columns:1fr } .bots aside { flex-direction:row; overflow-x:auto } .botitem { width:auto; flex:none } .botitem .who small { display:none } }
+  @media (max-width:980px) { .bots { grid-template-columns:1fr; height:auto !important } .chat { height:72vh } .bots .ficha { overflow:visible } .bots aside { flex-direction:row; overflow-x:auto } .botitem { width:auto; flex:none } .botitem .who small { display:none } }
   @media (max-width:640px) { header { position:static; padding:12px 16px; gap:10px } main { padding:18px 14px 60px } .hero { padding:18px } .hero h2 { font-size:30px } .portrait.big { width:140px; height:190px } .gate { grid-template-columns:1fr } }
 </style>
 </head>
@@ -222,7 +237,7 @@ async function loadStatus() {
     const b = [];
     if (st.kill_switch) b.push("Kill switch activo: ningún personaje genera ni publica.");
     if (st.llm === "simulado") b.push("LLM simulado: los textos son de demostración. Configurá LUDUS_LLM_BASE_URL para usar un modelo real.");
-    if (st.storage_ephemeral) b.push("Almacenamiento temporal: lo que cambies aquí se borra cuando Vercel reinicia la función. La ficha permanente de cada personaje vive en tenants/*.json.");
+    if (st.storage_ephemeral) b.push("Almacenamiento temporal: la base está en /tmp y se borra con cada reinicio (chats, rutinas, archivos y borradores). En NaN, montá un disco en /data. La ficha permanente de cada personaje vive en tenants/*.json.");
     if (!st.auth) b.push("Sin LUDUS_ADMIN_TOKEN: cualquiera con la URL puede operar este panel y el MCP.");
     $("#banners").replaceChildren(...(b.length ? [el("div", { class: "banner" }, el("ul", {}, b.map(t => el("li", { textContent: t }))))] : []));
   } catch (e) { $("#banners").replaceChildren(el("div", { class: "banner", textContent: "Sin acceso: " + e.message + ". Usá el botón Token." })); }
@@ -665,15 +680,29 @@ async function viewBots(v, pid) {
   const fichaMain = el("div", {}, el("p", { class: "faint", textContent: "Cargando su ficha…" }));
   const rutBox = el("div", { id: "rutinas" }), fileBox = el("div", { id: "archivos" });
   const ficha = el("div", { class: "card ficha" }, fichaMain, rutBox, fileBox);
-  v.append(el("h2", { textContent: "Bots" }),
-    el("p", { class: "lede", textContent: "Tus personajes trabajando para vos. Cada uno gasta créditos de NaN contra su propio tope, y tiene su cuenta de Deprocast con su memoria. Nada sale hacia afuera sin pasar por la puerta de Ludus." }),
+  const grid = el("div", { class: "bots" }, side, chat, ficha);
+  v.classList.add("botsview");
+  v.append(el("div", { class: "botshead" }, el("h2", { textContent: "Bots" }),
+      el("p", { class: "lede", textContent: "Tus personajes trabajando para vos: créditos de NaN con tope propio, su cuenta de Deprocast con su memoria, y nada sale sin pasar por la puerta de Ludus." })),
     warns.length ? el("div", { class: "banner" }, el("ul", {}, warns.map(w => el("li", { textContent: w })))) : null,
-    el("div", { class: "bots" }, side, chat, ficha));
+    grid);
+  // Todo a la vista sin scrollear la página: la grilla ocupa lo que queda de la ventana y cada columna scrollea sola.
+  const fit = () => { if (!grid.isConnected) return removeEventListener("resize", fit); if (innerWidth <= 980) { grid.style.height = ""; return; }
+    grid.style.height = Math.max(420, innerHeight - (grid.getBoundingClientRect().top + scrollY) - 14) + "px"; };
+  addEventListener("resize", fit); requestAnimationFrame(fit);
 
   let last = 0; const seen = new Map();
   function render(m) {
     const d = m.datos || {};
-    if (m.rol === "herramienta") return el("div", { class: "msg herramienta", textContent: `${d.ok ? "⚙" : "⚠"} usó ${m.texto}` + (d.args && Object.keys(d.args).length ? ` · ${Object.values(d.args).map(x => typeof x === "string" ? x : JSON.stringify(x)).join(" · ").slice(0, 140)}` : ""), title: d.resultado || "" });
+    if (m.rol === "herramienta") {
+      const args = d.args || {}, resumen = Object.values(args).map(x => typeof x === "string" ? x : JSON.stringify(x)).join(" · ");
+      const node = el("details", { class: "tool" + (d.ok === false ? " bad" : "") },
+        el("summary", { textContent: `${d.ok === false ? "⚠" : "✓"} ${m.texto}${resumen ? " · " + resumen.slice(0, 90) : ""}` }),
+        Object.keys(args).length ? [el("div", { class: "k", textContent: "Con" }), el("pre", { textContent: Object.entries(args).map(([k, x]) => `${k}: ${typeof x === "string" ? x : JSON.stringify(x, null, 2)}`).join("\n") })] : null,
+        el("div", { class: "k", textContent: "Resultado" }), el("pre", { textContent: d.resultado || "(nada)" }));
+      node.dataset.tool = m.texto; node.dataset.ok = d.ok === false ? "0" : "1";
+      return node;
+    }
     if (m.rol === "opciones") return el("div", { class: "msg opciones" }, el("div", { textContent: m.texto }),
       el("div", { class: "row" }, (d.opciones || []).map(o => el("button", { textContent: o, class: d.elegida === o ? "on" : "", disabled: !!d.elegida, onclick: async () => {
         try { const r = await api(`/bots/${cur.id}/opciones/${m.id}`, { method: "POST", body: JSON.stringify({ opcion: o, actor: "panel", esperar: data.listo.esperar }) }); addMsg(r.mensaje); if (data.listo.esperar) await refresh(); else poll(); } catch (e) { alert(e.message); } } }))));
@@ -683,10 +712,25 @@ async function viewBots(v, pid) {
     const st = m.rol === "user" && m.estado !== "hecho" ? ` · ${m.estado.replace("_", " ")}` : "";
     return el("div", { class: "msg " + m.rol }, el("span", { textContent: m.texto }), el("span", { class: "meta", textContent: who + new Date(m.creado).toLocaleTimeString("es-AR", { hour: "2-digit", minute: "2-digit" }) + st }));
   }
+  // Las herramientas seguidas van juntas en un grupo plegado: el chat se lee limpio y se abre si querés el detalle.
+  function groupSummary(g) {
+    const ts = [...g.querySelectorAll(":scope > .tool")], bad = ts.filter(t => t.dataset.ok === "0").length;
+    const names = [...new Set(ts.map(t => t.dataset.tool))];
+    g.firstChild.replaceChildren(`⚙ ${ts.length === 1 ? "usó" : `${ts.length} pasos:`} ${names.join(", ")}`, bad ? el("span", { class: "bad", textContent: ` · ${bad} con error` }) : "");
+  }
   function addMsg(m) {
     const hint = document.getElementById("chat-vacio"); if (hint) hint.remove();
     const node = render(m), old = seen.get(m.id);
-    if (old) old.replaceWith(node); else { const stick = log.scrollHeight - log.scrollTop - log.clientHeight < 60; log.append(node); if (stick) log.scrollTop = log.scrollHeight; }
+    if (old) { const g = old.parentElement; old.replaceWith(node); if (g && g.classList.contains("toolgroup")) groupSummary(g); }
+    else {
+      const stick = log.scrollHeight - log.scrollTop - log.clientHeight < 60;
+      if (m.rol === "herramienta") {
+        let g = log.lastElementChild;
+        if (!g || !g.classList.contains("toolgroup")) { g = el("details", { class: "toolgroup" }, el("summary")); log.append(g); }
+        g.append(node); groupSummary(g);
+      } else log.append(node);
+      if (stick) log.scrollTop = log.scrollHeight;
+    }
     seen.set(m.id, node); last = Math.max(last, m.id);
   }
   async function refresh(all = false) {
@@ -845,7 +889,8 @@ async function viewBots(v, pid) {
 /* ---------- router ---------- */
 async function route() {
   const parts = location.hash.replace(/^#\/?/, "").split("/").filter(Boolean);
-  const v = $("#view"); v.replaceChildren();
+  const v = $("#view"); v.replaceChildren(); v.className = "";
+  document.body.classList.toggle("wide", parts[0] === "bots");
   for (const a of document.querySelectorAll("#nav a")) a.classList.toggle("on", a.dataset.r === (parts[0] === "p" ? "" : parts[0] || ""));
   loadStatus();
   if (!state.personas.length) { try { state.personas = await api("/personas"); } catch {} }

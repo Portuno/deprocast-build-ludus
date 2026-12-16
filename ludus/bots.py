@@ -620,7 +620,7 @@ class Bots:
                     out, ok = f"no se pudo: {e}", False
                 except Exception as e:
                     out, ok = vault.redact(f"falló: {type(e).__name__}: {str(e)[:200]}"), False
-                self._add(p.id, TOOL, name, datos={"args": _resumen(args), "ok": ok, "resultado": out[:400]})
+                self._add(p.id, TOOL, name, datos={"args": _resumen(args), "ok": ok, "resultado": out[:2000]})
                 convo.append({"role": "tool", "tool_call_id": call.get("id", ""), "content": _dato(name, out)})
             self._state(p.id, "trabajando", "pensando")
         self._add(p.id, BOT, f"Llegué al máximo de pasos ({MAX_PASOS}) sin terminar. Decime si sigo.")
