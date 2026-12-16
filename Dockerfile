@@ -4,7 +4,10 @@
 FROM python:3.13-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_DISABLE_PIP_VERSION_CHECK=1 \
-    LUDUS_DB=/data/ludus.db
+    LUDUS_DB=/data/ludus.db \
+    LUDUS_CODIGO=/data/codigo \
+    LUDUS_REPO=Portuno/deprocast-build-ludus \
+    LUDUS_RAMA=main
 
 WORKDIR /app
 COPY pyproject.toml README.md app.py ./
@@ -23,5 +26,7 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=20s \
   CMD python -c "import os, urllib.request; urllib.request.urlopen('http://127.0.0.1:%s/health' % os.environ.get('PORT', '3000'), timeout=4)"
 
 # Arranca como root solo para dejarle /data al usuario ludus (un disco montado puede venir de root), y corre sin
-# privilegios. Un solo proceso: la cola de cada Bot vive en memoria.
+# privilegios. Un solo servidor: la cola de cada Bot vive en memoria.
+# Se actualiza solo: baja de GitHub la última versión de LUDUS_RAMA cada 5 min (ludus/nube.py), aunque la plataforma
+# no vuelva a construir la imagen. Para correr siempre el código de la imagen: LUDUS_REPO vacío.
 CMD ["ludus-arranque"]

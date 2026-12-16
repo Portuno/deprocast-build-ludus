@@ -102,7 +102,8 @@ def create_app(store: Store | None = None, llm: LLM | None = None, s: Settings |
 
     @app.get("/health")
     def health():
-        return {"ok": True}
+        # La versión que corre: el commit que bajó el arranque en la nube (ludus/nube.py), o «imagen»/«local».
+        return {"ok": True, "version": os.environ.get("LUDUS_COMMIT", "local")[:7]}
 
     @app.get("/retratos/{key}.svg")
     def portrait(key: str):

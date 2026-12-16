@@ -169,6 +169,19 @@ Builders o en cualquier máquina con Docker.
 El contenedor escucha en `PORT` si la plataforma lo define (si no, 3000), arranca como root solo para dejarle `/data` al
 usuario `ludus` y corre sin privilegios, en un solo proceso.
 
+**Se actualiza solo** (como Deprocast), aunque NaN no vuelva a construir la imagen: cada 5 minutos mira la punta de
+`main` en GitHub, baja esa versión a `/data/codigo` y reinicia el servidor con ella (`ludus/nube.py`).
+
+- Si hay un Bot trabajando, espera a que termine (hasta 30 minutos) para no cortarlo.
+- Si la versión nueva no contesta `/health` o se cae al arrancar, vuelve a la anterior y no la reintenta.
+- Si cambiaron las dependencias de `pyproject.toml`, las instala aparte para esa versión.
+- Si GitHub no contesta, sigue con la última que bajó.
+- `GET /health` dice qué versión corre (`{"ok": true, "version": "<commit>"}`).
+- Se ajusta con `LUDUS_REPO` (vacío: siempre el código de la imagen), `LUDUS_RAMA`, `LUDUS_ACTUALIZAR_MIN` y
+  `LUDUS_ESPERA_MAX_MIN`.
+
+Cambiar el `Dockerfile` o `deploy/servidor/arranque.sh` sí necesita un Redeploy en NaN: eso vive en la imagen.
+
 ### En una máquina con Docker
 
 En un VPS o una compu que quede prendida, desde el repo:
