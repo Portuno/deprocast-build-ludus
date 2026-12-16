@@ -484,6 +484,34 @@ class Station:
 # ---------- servidor ----------
 
 LOOPBACK = ("127.0.0.1", "localhost", "::1")
+
+
+# ---------- integrada en Ludus (NaN, Docker): sin otra máquina ----------
+
+def integrable() -> bool:
+    """¿Puede Ludus llevar su propia estación? Hace falta Playwright con su Chromium (la imagen de la raíz los trae)
+    y un proceso que siga vivo (no Vercel). LUDUS_COMPUTER=0 la apaga."""
+    if os.environ.get("LUDUS_COMPUTER", "1") == "0" or os.environ.get("VERCEL"):
+        return False
+    try:
+        import playwright.async_api  # noqa: F401
+        import websockets  # noqa: F401  (uvicorn lo necesita para el WebSocket)
+    except ImportError:
+        return False
+    return True
+
+
+def token_integrado(admin_token: str) -> str:
+    """El token de la estación integrada: LUDUS_COMPUTER_TOKEN si está, si no uno derivado del token del dueño
+    (nunca se imprime; el panel lo pide a /computer/acceso con su token). Sin token del dueño, uno al azar."""
+    import base64
+    import hashlib
+    if len(os.environ.get("LUDUS_COMPUTER_TOKEN", "")) >= 24:
+        return os.environ["LUDUS_COMPUTER_TOKEN"]
+    if not admin_token:
+        return secrets.token_urlsafe(32)
+    mac = hmac.new(admin_token.encode(), b"ludus/computer/v1", hashlib.sha256).digest()
+    return base64.urlsafe_b64encode(mac).decode().rstrip("=")
 DEFAULT_PERSONA = "joaquin_galturn"
 
 
@@ -665,7 +693,7 @@ let ws, st = {}, lastUrl = null, moveAt = 0;
 const send = m => ws && ws.readyState === 1 && ws.send(JSON.stringify(m));
 const line = (txt, cls) => { const d = document.createElement("div"); d.textContent = txt; if (cls) d.className = cls; $("#log").prepend(d); };
 function connect() {
-  ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/ws");
+  ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + location.pathname.replace(/\/+$/, "") + "/ws");
   ws.binaryType = "blob";
   ws.onopen = () => send({ t: "hola", token, persona: $("#persona").value.trim() });
   ws.onclose = e => { $("#ctl").textContent = e.code === 4401 ? "token inválido" : "desconectado"; $("#ctl").className = "pill"; if (e.code !== 4401) setTimeout(connect, 2000); };

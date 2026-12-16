@@ -59,6 +59,11 @@ def dependencias(dir: Path) -> list[str]:
         return []
 
 
+# Las dependencias instaladas aparte van por versión de Python: si la imagen cambia de Python (p. ej. 3.13 → 3.12),
+# las compiladas para la otra no sirven y se instalan de nuevo.
+DEPS = f"_deps-py{sys.version_info[0]}{sys.version_info[1]}"
+
+
 def completa(dir: Path) -> bool:
     return (dir / ".lista").is_file() and (dir / "app.py").is_file() and (dir / "ludus" / "api.py").is_file()
 
@@ -84,6 +89,10 @@ def bajar(sha: str, dir: Path, repo: str, client: httpx.Client, pip=None) -> Pat
         raise ValueError("commit inválido")
     destino = dir / sha
     if completa(destino):
+        deps = dependencias(destino)
+        if deps and deps != dependencias(PROPIO) and not (destino / DEPS).is_dir():
+            log(f"instalo las dependencias de {sha[:7]} para este Python")
+            (pip or _pip)(deps, destino / DEPS)
         return destino
     dir.mkdir(parents=True, exist_ok=True)
     with client.stream("GET", f"https://codeload.github.com/{repo}/tar.gz/{sha}", timeout=120) as r:
@@ -104,7 +113,7 @@ def bajar(sha: str, dir: Path, repo: str, client: httpx.Client, pip=None) -> Pat
         deps = dependencias(tmp)
         if deps and deps != dependencias(PROPIO):
             log(f"las dependencias cambiaron: las instalo para {sha[:7]}")
-            (pip or _pip)(deps, tmp / "_deps")
+            (pip or _pip)(deps, tmp / DEPS)
         (tmp / ".lista").write_text(sha)
         shutil.rmtree(destino, ignore_errors=True)
         tmp.rename(destino)
@@ -176,7 +185,7 @@ class Nube:
     def env(self) -> dict:
         env = dict(os.environ, LUDUS_COMMIT=nombre(self.codigo), PORT=str(self.puerto))
         if self.codigo != PROPIO:
-            rutas = [str(self.codigo)] + ([str(self.codigo / "_deps")] if (self.codigo / "_deps").is_dir() else [])
+            rutas = [str(self.codigo)] + ([str(self.codigo / DEPS)] if (self.codigo / DEPS).is_dir() else [])
             env["PYTHONPATH"] = os.pathsep.join(rutas)
         return env
 
@@ -218,7 +227,8 @@ class Nube:
         if r is None or r.status_code != 200:
             return False
         try:
-            return any(b.get("estado") != "libre" for b in r.json().get("bots", []))
+            d = r.json()
+            return any(b.get("estado") != "libre" for b in d.get("bots", [])) or bool(d.get("listo", {}).get("computer_ocupado"))
         except (ValueError, AttributeError):
             return False
 

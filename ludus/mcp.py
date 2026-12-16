@@ -33,6 +33,11 @@ INSTRUCTIONS = (
 )
 
 # Endpoint REST → herramienta MCP equivalente. Mantener sincronizado (lo comprueba un test).
+# Las únicas rutas que a propósito no van por MCP, con el porqué.
+SIN_MCP: dict[str, str] = {
+    "GET /computer/acceso": "da el token para manejar el Computer (y contestar «¿publico?»): solo el panel",
+}
+
 COVERAGE: dict[str, str] = {
     "GET /status": "ludus_estado",
     "GET /personas": "ludus_listar_personajes",

@@ -4,7 +4,7 @@
 
 `ludus/mcp.py` expone Ludus a otros agentes. Si tocas la API, tocas el MCP en el mismo cambio:
 
-1. Cada endpoint nuevo de `ludus/api.py` necesita su herramienta en `build_tools()` y su entrada en `COVERAGE`. Si falta, `tests/test_mcp_conexiones.py::test_mcp_cubre_la_api` falla.
+1. Cada endpoint nuevo de `ludus/api.py` necesita su herramienta en `build_tools()` y su entrada en `COVERAGE`. Si falta, `tests/test_mcp_conexiones.py::test_mcp_cubre_la_api` falla. La única salida es `SIN_MCP`, con el porqué (hoy: el token del Computer).
 2. Al agregar, quitar o cambiar herramientas, sube `SERVER_INFO["version"]` (semver) y actualiza la sección «MCP» del README.
 3. El MCP no puede saltarse la gobernanza:
    - No sube modos.
@@ -37,7 +37,8 @@ No se usan navegadores antidetect, proxies para esquivar detección ni scraping 
 - La estación (`ludus/estacion.py`) exige token y mismo origen en el WebSocket, y `frame-ancestors` restringido.
   Mientras maneja el agente, la entrada humana se ignora. «Tomar» pausa al agente en `gate()`.
   Fuera de 127.0.0.1 exige `LUDUS_COMPUTER_TOKEN` fijo (24+), que nunca se imprime. El despliegue vive en `deploy/estacion/`.
-  La versión de Playwright del `Dockerfile` tiene que coincidir con la de la imagen base.
+  La versión de Playwright de los dos `Dockerfile` (raíz y `deploy/estacion/`) tiene que coincidir con la de su imagen base.
+- Adentro de Ludus (`estacion.integrable()`): montada en `/estacion` con `token_integrado()` (derivado del token del dueño, nunca impreso). El panel lo pide a `GET /computer/acceso`, que no va por MCP (`mcp.SIN_MCP`). `nube.py` no reinicia mientras un Computer está ocupado.
 
 ## Memoria (`ludus/memoria.py`)
 

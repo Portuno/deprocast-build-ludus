@@ -23,6 +23,9 @@ if ! "$@" sh -c "touch '$DATA/.escribible' && rm -f '$DATA/.escribible'" 2>/dev/
   mkdir -p /tmp/ludus && { [ "$(id -u)" != 0 ] || chown 10001:10001 /tmp/ludus; }
 fi
 
+# Un HOME propio y escribible (Chromium y fontconfig guardan cachés ahí).
+export HOME="$DATA/home"
+mkdir -p "$HOME" 2>/dev/null && { [ "$(id -u)" != 0 ] || chown 10001:10001 "$HOME"; } || true
 export PORT
 cd /app
 exec "$@" python -m ludus.nube

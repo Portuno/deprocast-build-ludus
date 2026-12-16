@@ -89,7 +89,7 @@ def test_dependencias_nuevas_se_instalan_aparte(tmp_path):
     gh = GitHub(paquetes={SHA1: tgz({**GOOD, "pyproject.toml": otro})})
     pedidos = []
     d = nube.bajar(SHA1, tmp_path, "Portuno/deprocast-build-ludus", client(gh), pip=lambda deps, t: pedidos.append((deps, t)))
-    assert "paquete-nuevo>=1" in pedidos[0][0] and pedidos[0][1] == tmp_path / f"{SHA1}.tmp" / "_deps"
+    assert "paquete-nuevo>=1" in pedidos[0][0] and pedidos[0][1] == tmp_path / f"{SHA1}.tmp" / nube.DEPS
     assert nube.completa(d)
     gh2 = GitHub(paquetes={SHA2: tgz({**GOOD, "pyproject.toml": otro})})
     def falla(*a):
@@ -175,12 +175,12 @@ def test_limpia_y_arma_el_entorno(tmp_path):
     n = make(tmp_path)
     for s in (SHA1, SHA2, "c" * 40):
         (tmp_path / "codigo" / s).mkdir(parents=True)
-    (tmp_path / "codigo" / SHA2 / "_deps").mkdir()
+    (tmp_path / "codigo" / SHA2 / nube.DEPS).mkdir()
     n.codigo, n.anterior = tmp_path / "codigo" / SHA2, tmp_path / "codigo" / SHA1
     n.limpiar()
     assert sorted(p.name for p in (tmp_path / "codigo").iterdir()) == [SHA1, SHA2]
     env = n.env()
-    assert env["LUDUS_COMMIT"] == SHA2 and env["PYTHONPATH"].split(":") == [str(n.codigo), str(n.codigo / "_deps")]
+    assert env["LUDUS_COMMIT"] == SHA2 and env["PYTHONPATH"].split(":") == [str(n.codigo), str(n.codigo / nube.DEPS)]
     assert nube.Nube("no es un repo", "main", tmp_path, 1, 0, 0).repo == ""
 
 

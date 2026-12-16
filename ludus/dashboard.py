@@ -713,6 +713,14 @@ function estacionURL(raw) {
 async function viewComputer(v) {
   let st = state.status || {};
   if (!("computer_url" in st)) { try { st = await api("/status"); } catch {} }
+  if (st.computer_integrado) {
+    let acc; try { acc = await api("/computer/acceso"); } catch (e) { return v.append(fail(e)); }
+    v.append(el("h2", { textContent: "Computer" }),
+      el("p", { class: "lede", textContent: `Un navegador por personaje, acá mismo en Ludus. Elegí de quién arriba (o abrilo desde la ficha de cada Bot), abrí el sitio, tomá el control e iniciá sesión: la contraseña va directo a ese navegador y no se guarda; queda solo su sesión, en el disco del servidor. Hasta ${acc.max} navegadores abiertos a la vez.` + (acc.agente ? "" : " Sin LLM (LUDUS_LLM_BASE_URL) el agente no lee ni publica: solo vos.") }),
+      el("iframe", { src: acc.url, title: "Computer de Ludus", allow: "clipboard-read; clipboard-write",
+        style: { width: "100%", height: "82vh", border: "1px solid var(--line)", borderRadius: "14px", background: "#14120f" } }));
+    return;
+  }
   const server = st.computer_url || "";
   const saved = localStorage.getItem("ludus_estacion") || "";
   const input = el("input", { type: "url", value: saved || (server ? server + "/#t=" : ""), placeholder: "https://computer.tu-dominio/#t=…", style: { flex: "1", minWidth: "260px" } });
@@ -750,8 +758,15 @@ async function viewComputer(v) {
 }
 
 // El Computer de un Bot, embebido: la estación abre solo el suyo (#p=…&fijo=1).
-function suComputer(b) {
-  const u = new URL(estacionURL(localStorage.getItem("ludus_estacion") || ""));
+async function estacionBase() {
+  // La de este Ludus si la trae (NaN, Docker); si no, la que conectaste en la vista Computer.
+  try { const r = await api("/computer/acceso"); return new URL(r.url, location.origin).href; }
+  catch { return estacionURL(localStorage.getItem("ludus_estacion") || ""); }
+}
+async function suComputer(b) {
+  const base = await estacionBase();
+  if (!base) { location.hash = "#/computer"; return; }
+  const u = new URL(base);
   const t = new URLSearchParams(u.hash.slice(1)).get("t") || "";
   u.hash = new URLSearchParams({ t, p: b.id, fijo: "1" }).toString();
   const dlg = el("dialog", { class: "visor", style: { width: "min(1400px, 96vw)" } },
@@ -930,7 +945,7 @@ async function viewBots(v, pid) {
         e.target.disabled = true; try { await api(`/bots/${cur.id}/cuenta`, { method: "POST" }); loadFicha(); } catch (err) { alert(err.message); e.target.disabled = false; } } }) : null,
       el("h3", { textContent: "Su Computer", style: { marginTop: "18px" } }),
       el("p", { class: "faint", textContent: "Su navegador en la estación, con sus sesiones. Lo ves en vivo, tomás el control y le contestás antes de cada envío." }),
-      estacionURL(localStorage.getItem("ludus_estacion") || "")
+      data.listo.computer || estacionURL(localStorage.getItem("ludus_estacion") || "")
         ? el("button", { textContent: "Abrir su Computer", onclick: () => suComputer(cur) })
         : el("p", { class: "faint" }, "Primero conectá la estación en ", el("a", { href: "#/computer", textContent: "Computer →" })),
       el("details", { style: { marginTop: "16px" } }, el("summary", { textContent: "Su trabajo y sus topes" }), editBot()),

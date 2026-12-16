@@ -308,7 +308,8 @@ async def drive(page, run: Run, llm, model: str, *, takeover: Ask, confirm: Ask,
 # ---------- abrir el navegador ----------
 
 async def open_context(pw, persona_id: str, site: Site, headless: bool = False):
-    kw: dict[str, Any] = {"headless": headless, "viewport": {"width": 1280, "height": 900}, "locale": "es-AR"}
+    kw: dict[str, Any] = {"headless": headless, "viewport": {"width": 1280, "height": 900}, "locale": "es-AR",
+                          "args": ["--disable-dev-shm-usage"]}  # en un contenedor /dev/shm es chico
     if os.environ.get("LUDUS_CHROMIUM"):
         kw["executable_path"] = os.environ["LUDUS_CHROMIUM"]
     return await pw.chromium.launch_persistent_context(str(profile_dir(persona_id, site)), **kw)

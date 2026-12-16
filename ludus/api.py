@@ -13,7 +13,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, Res
 from pydantic import BaseModel
 
 from . import dashboard as dashboard_page
-from . import archivos, bots, cards, computer, connections, cuentas, governance, mcp, memoria, permisos, personas, pipeline, plan, seed, shell, telegram, vault
+from . import archivos, bots, cards, computer, connections, cuentas, estacion, governance, mcp, memoria, permisos, personas, pipeline, plan, seed, shell, telegram, vault
 from .portraits import PORTRAITS
 from .config import Settings, get_settings, on_vercel
 from .db import PENDING, Store
@@ -88,6 +88,16 @@ def create_app(store: Store | None = None, llm: LLM | None = None, s: Settings |
         chat = bots.NanChat(nan_base, nan_key) if nan_key else None
     engine = bots.Bots(store, chat, bllm, s, notify)
     engine.recover()  # lo que corría cuando se cortó: se avisa y no se repite
+    # El Computer adentro de Ludus (NaN, Docker): un navegador por Bot sin otra máquina. Ver deploy/estacion.
+    station = station_token = None
+    if estacion.integrable():
+        station_token = estacion.token_integrado(s.admin_token)
+        station = estacion.Station(None if isinstance(llm, FakeLLM) else llm,
+                                   os.environ.get("LUDUS_COMPUTER_MODEL", s.auditor_model),
+                                   api=computer.LudusAPI(f"http://127.0.0.1:{os.environ.get('PORT', '3000')}", s.admin_token),
+                                   max_abiertas=int(os.environ.get("LUDUS_COMPUTER_MAX", "2")))
+        engine.station = station
+
     @asynccontextmanager
     async def lifespan(_: FastAPI):
         # Las rutinas: en el servidor, un ciclo interno; en Vercel no hay fondo (GET /rutinas/latido).
@@ -97,9 +107,13 @@ def create_app(store: Store | None = None, llm: LLM | None = None, s: Settings |
         yield
         if task:
             task.cancel()
+        if station:
+            await station.shutdown()  # cierra los navegadores: los perfiles guardan sus sesiones
 
     app = FastAPI(title="Ludus", version=mcp.SERVER_INFO["version"], lifespan=lifespan)
     app.state.bots = engine
+    if station:
+        app.mount("/estacion", estacion.create_app(station, station_token, [], estacion.origin_of(s.public_url)))
     mcp_tools = mcp.build_tools(store, bllm, s, notify, engine=engine)
     mcp_token = os.environ.get("LUDUS_MCP_TOKEN") or s.admin_token
 
@@ -300,6 +314,8 @@ def create_app(store: Store | None = None, llm: LLM | None = None, s: Settings |
                 "primario": prim.id if prim else None,
                 "listo": {"nan": engine.chat is not None, "modelo": engine.modelo, "cuentas": cuentas.ready(),
                           "kill_switch": store.killed(),
+                          "computer": bool(station or engine.computer()),
+                          "computer_ocupado": bool(station and any(x.ocupada() for x in station.sesiones.values())),
                           # En Vercel no hay trabajo después de la respuesta: el panel espera la respuesta en el pedido.
                           "esperar": on_vercel()}}
 
@@ -526,7 +542,15 @@ def create_app(store: Store | None = None, llm: LLM | None = None, s: Settings |
                 "audit_ok": store.verify_audit(), "auth": bool(s.admin_token),
                 "llm": "simulado" if isinstance(llm, FakeLLM) else "real",
                 "storage_ephemeral": str(s.db_path).startswith("/tmp"),
-                "computer_url": s.computer_url if s.computer_url.startswith("https://") else ""}
+                "computer_url": s.computer_url if s.computer_url.startswith("https://") else "",
+                "computer_integrado": station is not None}
+
+    @app.get("/computer/acceso", dependencies=[Depends(admin)])
+    def computer_access():
+        """La dirección de la estación integrada, con su token. Solo para el panel: no va por MCP (da el control)."""
+        if not station:
+            raise HTTPException(404, "este Ludus no trae el Computer (falta Playwright, o LUDUS_COMPUTER=0)")
+        return {"url": f"/estacion/#t={station_token}", "max": station.max_abiertas, "agente": bool(station.llm)}
 
     @app.get("/audit", dependencies=[Depends(admin)])
     def audit(limit: int = 200):

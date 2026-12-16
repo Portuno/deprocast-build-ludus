@@ -116,8 +116,9 @@ un CSV, usar `python3` o `git` si están instalados. Límites:
   ni sus tokens, y no puede leerlas desde `/proc`.
 - Hasta `LUDUS_SHELL_SEG` segundos (60 por defecto); al vencer se corta el grupo de procesos entero. También tiene topes
   de CPU, memoria (2 GB) y tamaño de archivo (20 MB). La salida vuelve recortada a 20.000 caracteres.
-- Corre con el mismo usuario sin privilegios que Ludus, en el mismo contenedor: no es una jaula. Por eso pregunta
-  por defecto. Dale «Siempre» solo a comandos que entiendas.
+- Corre con el mismo usuario sin privilegios que Ludus, en el mismo contenedor: no es una jaula. Un comando podría leer
+  otros archivos de `/data`, como la base o las sesiones del Computer. Por eso pregunta por defecto. Mirá el comando
+  antes de permitirlo y dale «Siempre» solo a comandos que entiendas.
 - La auditoría guarda el comando (con los secretos tapados) y el código de salida.
 - `LUDUS_SHELL=0` la apaga. En Vercel está apagada.
 
@@ -172,12 +173,13 @@ Quién las dispara depende de dónde corre Ludus:
 
 ## Su Computer
 
-Cada Bot tiene su Computer en la estación: su navegador, con su perfil y sus sesiones. Lo abrís desde Bots → su ficha
-→ «Abrir su Computer» (primero conectá la estación en la vista Computer; ver
-[deploy/estacion](deploy/estacion/README.md)). Ahí ves su pantalla en vivo, tomás el control para iniciar sesión,
+Cada Bot tiene su Computer: su navegador, con su perfil y sus sesiones. Lo abrís desde Bots → su ficha → «Abrir su
+Computer». En NaN (o con el `Dockerfile` de la raíz) viene adentro de Ludus y no hay que configurar nada; si no, se
+conecta una estación aparte ([deploy/estacion](deploy/estacion/README.md)). Ahí ves su pantalla en vivo, tomás el control para iniciar sesión,
 publicás lo aprobado por el Computer y le contestás antes de cada envío.
 
-Si Ludus tiene `LUDUS_COMPUTER_URL` y `LUDUS_COMPUTER_TOKEN` (el mismo de la estación), el Bot puede usar
+Con el Computer adentro de Ludus y un LLM configurado (`LUDUS_LLM_BASE_URL`), o con una estación aparte
+(`LUDUS_COMPUTER_URL` y `LUDUS_COMPUTER_TOKEN`), el Bot puede usar
 `computer_leer`: lee una página en su Computer, solo en sitios donde el Computer puede actuar. Pide permiso cada vez
 («Siempre» lo permite solo para esa URL). El objetivo lo fija Ludus («leer esta página»), no el Bot: el Bot no le da instrucciones al
 agente del navegador, y en una lectura ese agente no escribe ni envía. Sin esas variables, la herramienta no aparece.

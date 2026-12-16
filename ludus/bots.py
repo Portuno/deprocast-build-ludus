@@ -302,6 +302,7 @@ class Bots:
                  host_ok: Callable[[str], bool] = _host_publico):
         self.store, self.chat, self.bllm, self.s, self.notify = store, chat, bllm, s, notify
         self.web, self.host_ok = web, host_ok
+        self.station = None  # la estación integrada (api.create_app la pone si hay Playwright)
         self.bus = Bus()
         self.locks: dict[str, asyncio.Lock] = {}
         self.cancel: set[str] = set()
@@ -617,7 +618,7 @@ class Bots:
                 return CANCELLED
             self._guard(p)
             t0 = time.monotonic()
-            resp = await self.chat(model, convo, TOOLS if self.computer() else SIN_COMPUTER)
+            resp = await self.chat(model, convo, TOOLS if self.con_computer() else SIN_COMPUTER)
             self._record(p.id, model, resp.get("usage") or {}, int((time.monotonic() - t0) * 1000))
             m = ((resp.get("choices") or [{}])[0]).get("message") or {}
             calls = m.get("tool_calls") or []
@@ -852,17 +853,28 @@ class Bots:
             f"- {d['channel']}: {d['status']} (id {d['id']})" for d in drafts)
 
     def computer(self) -> tuple[str, str] | None:
-        """(URL, token) de la estación del Computer, si Ludus la conoce."""
+        """(URL, token) de una estación aparte, si Ludus la conoce."""
         url, tok = self.s.computer_url, os.environ.get("LUDUS_COMPUTER_TOKEN", "")
         return (url, tok) if url.startswith(("https://", "http://")) and len(tok) >= 24 else None
 
+    def con_computer(self) -> bool:
+        return bool((self.station and self.station.llm) or self.computer())
+
     async def _t_computer_leer(self, p: Persona, a: dict, depth: int) -> str:
-        conf = self.computer()
-        if not conf:
-            return ("no tenés Computer conectado: tu dueño tiene que definir LUDUS_COMPUTER_URL y LUDUS_COMPUTER_TOKEN "
-                    "en Ludus (ver deploy/estacion)")
         sitio, url = str(a.get("sitio", "")).strip(), str(a.get("url", "") or "").strip()
         espera = max(30.0, min(240.0, self.minutos * 60 * 0.6))
+        if self.station and self.station.llm:  # la estación integrada: sin HTTP
+            try:
+                d = await self.station.leer(p.id, sitio, url or None, espera, pedido_por=f"el Bot de {p.name}")
+            except computer.ComputerError as e:
+                d = {"error": str(e)}
+            self.store.audit(p.id, "bot_computer", None, {"sitio": sitio, "url": vault.redact(url)[:300],
+                                                          "resultado": str(d.get("resultado") or d.get("error", ""))[:80]})
+            return self._lectura(d)
+        conf = self.computer()
+        if not conf:
+            return ("no tenés Computer conectado: este Ludus no trae el Computer y no hay una estación aparte "
+                    "(LUDUS_COMPUTER_URL y LUDUS_COMPUTER_TOKEN; ver deploy/estacion)")
         body = {"persona": p.id, "sitio": sitio, "url": url or None, "espera": espera, "pedido_por": f"el Bot de {p.name}"}
         try:
             async with httpx.AsyncClient(timeout=espera + 30, transport=self.web) as c:
@@ -879,6 +891,12 @@ class Bots:
                                                       "resultado": str(d.get("resultado") or d.get("error", ""))[:80]})
         if r.status_code >= 400:
             return "no se pudo: " + vault.redact(str(d.get("error", r.status_code)))
+        return self._lectura(d)
+
+    @staticmethod
+    def _lectura(d: dict) -> str:
+        if d.get("error"):
+            return "no se pudo: " + vault.redact(str(d["error"]))
         if d.get("resultado") == "sigue":
             return (f"tu Computer sigue {d.get('detalle', 'trabajando')}: decíselo a tu dueño (lo ve en tu ficha → "
                     "«Su Computer») y volvé a intentar después")

@@ -1,5 +1,14 @@
 # La estación del Computer en un servidor, con túnel HTTPS
 
+> **Lo más fácil: ya viene adentro de Ludus.** La imagen de la raíz (`Dockerfile`, la que usa NaN Builders) trae
+> Playwright y Chromium, y Ludus sirve su propia estación en `/estacion/`: el panel la abre solo (vista Computer y
+> «Abrir su Computer»), con un token derivado del tuyo que nunca se imprime. No hace falta otra máquina, túnel ni
+> variables. Tope de navegadores abiertos: `LUDUS_COMPUTER_MAX` (2 por defecto adentro de Ludus). `LUDUS_COMPUTER=0`
+> la apaga. Los perfiles quedan en `/data/computer`.
+>
+> Una estación aparte (lo que sigue) conviene si querés que LinkedIn vea una conexión de tu casa en vez de la de un
+> datacenter, o si el servidor de Ludus tiene poca memoria.
+
 La estación corre en una máquina siempre prendida y se publica con un **túnel de Cloudflare**:
 
 - no abre puertos;

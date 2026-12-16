@@ -64,7 +64,7 @@ def test_mcp_cubre_la_api(ctx):
     _, _, app = ctx
     routes = {f"{sorted(r.methods - {'HEAD'})[0]} {r.path}" for r in app.routes
               if getattr(r, "methods", None) and r.path not in OPEN_ROUTES}
-    missing = routes - set(mcp.COVERAGE)
+    missing = routes - set(mcp.COVERAGE) - set(mcp.SIN_MCP)
     assert not missing, f"endpoints sin herramienta MCP: {missing}"
     tools = set(mcp.build_tools(*[None] * 3))
     assert set(mcp.COVERAGE.values()) <= tools

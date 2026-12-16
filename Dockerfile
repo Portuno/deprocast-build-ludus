@@ -1,20 +1,23 @@
-# Ludus completo (panel, API, MCP y los Bots) en un contenedor: NaN Builders (Apps), Docker Compose u otro.
+# Ludus completo (panel, API, MCP, los Bots y su Computer) en un contenedor: NaN Builders (Apps), Docker Compose u otro.
 # Los Bots trabajan minutos seguidos y las rutinas necesitan un reloj: hace falta un proceso que siga vivo y una base
 # que no se borre, cosas que Vercel no da. La base y las carpetas de los Bots viven en /data (disco persistente).
-FROM python:3.13-slim
+# La base es la imagen oficial de Playwright: trae Chromium y todo lo que necesita, así el Computer de cada Bot corre
+# acá mismo (vista Computer y «Abrir su Computer»). La versión de pip tiene que coincidir con la de la imagen.
+FROM mcr.microsoft.com/playwright/python:v1.63.0-noble
 
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_DISABLE_PIP_VERSION_CHECK=1 \
     LUDUS_DB=/data/ludus.db \
     LUDUS_CODIGO=/data/codigo \
     LUDUS_REPO=Portuno/deprocast-build-ludus \
-    LUDUS_RAMA=main
+    LUDUS_RAMA=main \
+    LUDUS_COMPUTER_DIR=/data/computer
 
 WORKDIR /app
 COPY pyproject.toml README.md app.py ./
 COPY ludus ./ludus
 COPY tenants ./tenants
 COPY deploy/servidor/arranque.sh /usr/local/bin/ludus-arranque
-RUN pip install --no-cache-dir . \
+RUN pip install --no-cache-dir . "playwright==1.63.0" "websockets>=12" \
  && useradd --system --uid 10001 --home /app ludus && mkdir -p /data && chown ludus:ludus /data \
  && chmod 755 /usr/local/bin/ludus-arranque
 

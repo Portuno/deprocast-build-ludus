@@ -248,3 +248,31 @@ async def test_ludus_pide_una_lectura_por_http(tmp_path, monkeypatch):
         assert r["resultado"] == "sigue" and "tomes el control" in r["detalle"]
     finally:
         await st.shutdown()
+
+
+def test_estacion_integrada_en_ludus(tmp_path, monkeypatch):
+    """Ludus monta su propia estación: el panel pide el acceso con su token y el WebSocket abre el Computer del Bot."""
+    pytest.importorskip("playwright.async_api")
+    from ludus import mcp
+    from ludus.api import create_app
+    from ludus.config import get_settings
+    monkeypatch.setenv("LUDUS_DB", str(tmp_path / "t.db"))
+    monkeypatch.setenv("LUDUS_ADMIN_TOKEN", "a" * 30)
+    monkeypatch.delenv("LUDUS_COMPUTER_TOKEN", raising=False)
+    monkeypatch.setenv("LUDUS_COMPUTER_DIR", str(tmp_path / "c"))
+    c = TestClient(create_app(s=get_settings()))
+    assert c.get("/computer/acceso").status_code == 401
+    h = {"Authorization": "Bearer " + "a" * 30}
+    acc = c.get("/computer/acceso", headers=h).json()
+    tok = acc["url"].split("#t=")[1]
+    assert acc["url"].startswith("/estacion/#t=") and len(tok) >= 40 and "a" * 30 not in tok
+    assert tok == estacion.token_integrado("a" * 30) != estacion.token_integrado("b" * 30)
+    assert c.get("/status", headers=h).json()["computer_integrado"] is True
+    assert "GET /computer/acceso" in mcp.SIN_MCP
+    assert "frame-ancestors 'self'" in c.get("/estacion/").headers["content-security-policy"]
+    with c.websocket_connect("/estacion/ws") as ws:
+        ws.send_text(json.dumps({"t": "hola", "token": tok, "persona": "joaquin_galturn"}))
+        assert ws.receive_json()["persona"] == "joaquin_galturn"
+    monkeypatch.setenv("LUDUS_COMPUTER", "0")
+    c2 = TestClient(create_app(s=get_settings()))
+    assert c2.get("/computer/acceso", headers=h).status_code == 404
