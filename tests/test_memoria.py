@@ -15,7 +15,7 @@ _REAL_CLIENT = httpx.AsyncClient
 CREDS = {"base": "https://deprocast.test/u/7", "token": "dpc_supersecreto123"}
 EVENT = {"persona_id": "galturn", "idea": "La niebla del puerto",
          "sources": [{"title": "Fuente", "url": "https://example.com/a", "facts": ["dato"]}]}
-DISCLOSED = ChannelConfig(enabled=True, profile_disclosed=True, daily_limit=5)
+DISCLOSED = ChannelConfig(enabled=True, profile_disclosed=True, daily_limit=5, etiquetada=True)
 
 
 class FakeDeprocast:

@@ -30,7 +30,7 @@ def make(tmp_path, monkeypatch, p: Persona, llm=None, token=""):
 EVENT = {"persona_id": "galturn", "idea": "Algo pasó",
          "sources": [{"title": "Fuente", "url": "https://example.com/a", "facts": ["dato"]}]}
 
-DISCLOSED = ChannelConfig(enabled=True, profile_disclosed=True, daily_limit=5)
+DISCLOSED = ChannelConfig(enabled=True, profile_disclosed=True, daily_limit=5, etiquetada=True)
 
 
 def test_shadow_never_publishes(tmp_path, monkeypatch):
@@ -74,14 +74,14 @@ def test_autonomous_publishes_only_when_auditor_passes(tmp_path, monkeypatch):
 
     monkeypatch.setitem(pipeline.REGISTRY, Channel.x, Spy())
     monkeypatch.setenv("LUDUS_SECRET_GX", json.dumps({"access_token": "t"}))
-    cfg = ChannelConfig(enabled=True, profile_disclosed=True, credential_ref="gx")
+    cfg = ChannelConfig(enabled=True, profile_disclosed=True, credential_ref="gx", etiquetada=True)
     c, _ = make(tmp_path, monkeypatch, persona(Mode.AUTONOMOUS, x=cfg))
     assert c.post("/events", json=EVENT).json()[0]["status"] == "published"
     assert len(calls) == 1
 
 
 def test_autonomous_escalates_on_auditor_fail(tmp_path, monkeypatch):
-    cfg = ChannelConfig(enabled=True, profile_disclosed=True)
+    cfg = ChannelConfig(enabled=True, profile_disclosed=True, etiquetada=True)
     c, _ = make(tmp_path, monkeypatch, persona(Mode.AUTONOMOUS, x=cfg), llm=FakeLLM(audit_pass=False))
     assert c.post("/events", json=EVENT).json()[0]["status"] == "pending_review"
 

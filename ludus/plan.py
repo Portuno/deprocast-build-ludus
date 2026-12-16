@@ -21,7 +21,7 @@ FASES: list[dict] = [
             "Telegram, Discord y foros Discourse. Matriz de conexiones y guía paso a paso en el panel."},
     {"n": 3, "nombre": "Llaves", "estado": "en curso",
      "que": "Crear las cuentas de cada personaje, declarar la ficción en cada bio, sacar los tokens y "
-            "cargarlos en Vercel. Probar cada puerta desde el panel. Es la fase de la persona, no del código."},
+            "cargarlos en el servidor (NaN, Sensitive). Probar cada puerta desde el panel. Es la fase de la persona, no del código."},
     {"n": 4, "nombre": "Memoria y trabajo", "estado": "en curso",
      "que": "Cada personaje con su cuenta en Deprocast y su tope diario de tokens: ahí entran sus publicaciones "
             "y cada decisión de su editor, y su Mastropiero arma el perfil vivo que lee antes de escribir "
@@ -98,7 +98,7 @@ def pendientes(store: Store, s: Settings, llm_real: bool) -> list[dict]:
             base = {"personaje": p.id, "canal": ch}
             if st == "falta_credencial":
                 out.append(_item("vos", 3, f"{p.name} · {con.label}: crear la cuenta y cargar la credencial",
-                                 f"Variable {cell['env_var']} en Vercel (marcada como Sensitive). "
+                                 f"Variable {cell['env_var']} en el servidor (marcada como Sensitive). "
                                  f"Pasos en Conexiones → {con.label}.", **base))
             elif st == "falta_bio":
                 out.append(_item("vos", 4, f"{p.name} · {con.label}: confirmar la bio declarada",

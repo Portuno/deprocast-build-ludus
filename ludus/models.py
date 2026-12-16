@@ -57,6 +57,10 @@ class ChannelConfig(BaseModel):
     # con cada envío aprobado por una persona (ver ludus/computer.py).
     via: Literal["api", "computer"] = "api"
     page_url: str = ""  # para via=computer: dónde empezar (p. ej. la página del personaje)
+    # Rodaje (ludus/rodaje.py): cuándo se creó la cuenta en la red (AAAA-MM-DD; vacío = ya rodada) y si ya tiene
+    # la etiqueta de cuenta automatizada de la red (X, Mastodon y Reddit la exigen para publicar).
+    alta: str = Field(default="", pattern=r"^(\d{4}-\d{2}-\d{2})?$")
+    etiquetada: bool = False
 
 
 class Appearance(BaseModel):

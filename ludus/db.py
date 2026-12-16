@@ -163,11 +163,13 @@ class Store:
         ).fetchall()
         return ["\n".join(json.loads(r["body"])) for r in rows]
 
-    def published_today(self, persona_id: str, channel: str) -> int:
+    def published_today(self, persona_id: str, channel: str, respuestas: bool | None = None) -> int:
+        """Lo publicado hoy en ese canal: todo, solo posteos (respuestas=False) o solo respuestas (True)."""
         day = now().date().isoformat()
+        tipo = "" if respuestas is None else " AND reply_to IS NOT NULL" if respuestas else " AND reply_to IS NULL"
         row = self.conn.execute(
             "SELECT COUNT(*) c FROM drafts WHERE persona_id=? AND channel=? AND status IN (?,?)"
-            " AND substr(published_at,1,10)=?",
+            " AND substr(published_at,1,10)=?" + tipo,
             (persona_id, channel, PUBLISHED, APPROVED_MANUAL, day),
         ).fetchone()
         return row["c"]

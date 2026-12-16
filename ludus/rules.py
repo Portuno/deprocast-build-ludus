@@ -5,6 +5,7 @@ import difflib
 import re
 from urllib.parse import urlparse
 
+from . import rodaje
 from .adapters import SPECS, footer
 from .db import Store
 from .models import Channel, ChannelConfig, Persona, ReplyTarget, Verdict
@@ -56,8 +57,15 @@ def check(persona: Persona, channel: Channel, cfg: ChannelConfig, parts: list[st
             v.append("duplicado")
             break
 
-    if store.published_today(persona.id, channel.value) >= cfg.daily_limit:
-        v.append("limite_diario_alcanzado")
+    # Topes del día según el rodaje de la cuenta (ludus/rodaje.py): posteos y respuestas por separado.
+    rod = rodaje.estado(persona, channel, cfg, store)
+    if reply_to:
+        if rod["respuestas_hoy"] >= rod["tope_respuestas"]:
+            v.append("limite_diario_alcanzado")
+    elif rod["posts_hoy"] >= rod["tope_posts"]:
+        v.append("limite_diario_alcanzado" if rod["fase"] == "en_marcha" else f"rodaje_{rod['fase']}")
+    if rod["falta_etiqueta"]:
+        v.append("falta_etiqueta_automatizada")
 
     # Los personajes de Ludus no se responden ni se amplifican entre sí.
     if reply_to and reply_to.author.lower().lstrip("@") in store.roster_handles(reply_to.channel):

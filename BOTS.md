@@ -69,7 +69,7 @@ Detalles:
 | `preguntar_opciones` | Te muestra una tarjeta con opciones. Tu clic le llega como tu próximo mensaje | No |
 | `proponer_publicacion` | Lanza el pipeline de Ludus. En SHADOW no sale nunca; en SUPERVISED espera tu aprobación | Solo por la puerta |
 | `leer_web` | Lee una página pública. Rechaza direcciones internas, también después de una redirección | No |
-| `ver_ludus` | Su modo, sus canales y sus borradores recientes | No |
+| `ver_ludus` | Su modo, sus canales (con la fase de rodaje y lo que le toca) y sus borradores recientes | No |
 | `listar_archivos` | Lo que hay en su carpeta de trabajo | No |
 | `leer_archivo` | Lee un archivo de su carpeta, por partes si es largo | No |
 | `escribir_archivo` | Crea, reemplaza o agrega al final de un archivo de texto de su carpeta | En su carpeta |
@@ -201,6 +201,38 @@ Todo desde el panel, sin tocar JSON:
 
 Todo queda en la base de Ludus: en NaN, en el disco `/data`, que sobrevive a reinicios y actualizaciones. `tenants/`
 sirve para cargar fichas desde archivos.
+
+## Rodaje y reglas de cada red
+
+Una cuenta nueva no sale a publicar a full el primer día. No es para esquivar los filtros anti-spam: es para
+cumplirlos. Una cuenta nueva que publica mucho, sigue en masa o repite textos parece spam porque *es* spam. El rodaje
+pide lo mismo que piden las propias redes, y lo aplica el código (`ludus/rodaje.py`, chequeado en `rules.check`),
+no el modelo.
+
+| Fase | Días desde el alta | Posteos por día | Respuestas por día |
+|---|---|---|---|
+| Presentación | 0–6 | 1 (Reddit y foros: 0) | 2 |
+| Conversación | 7–20 | 2 (LinkedIn, YouTube y Reddit: 1) | 5 |
+| En marcha | 21 en adelante | su máximo por día | hasta 10 |
+
+- **La fecha de alta** se carga en Puertas → «Configurar» (al configurar una red por primera vez se propone hoy).
+  Sin fecha, la cuenta se toma como ya rodada. Telegram y Discord no tienen rodaje (son tu canal o tu servidor).
+- **Posteos y respuestas se cuentan por separado:** aunque ya haya salido el posteo del día, puede responder a quien
+  le habla. Ni posteos ni respuestas pasan el máximo por día que pusiste.
+- **La etiqueta de cuenta automatizada** es obligatoria en X, Mastodon y Reddit: hasta que la actives en la red y
+  marques «Declarada como automatizada» en Puertas, no publica (`falta_etiqueta_automatizada`).
+- **Lo que le toca en cada fase:** en la presentación, perfil completo con una bio que diga que es ficción operada
+  con IA, un posteo de presentación, leer antes de hablar y responder solo a quien le habla. En la conversación,
+  sumarse a conversaciones de su tema con algo propio y publicar sin repetirse.
+- **Nunca, en ninguna red:** seguir o dejar de seguir en masa, votar o dar me gusta automático, pedir interacción,
+  repetir el mismo texto en varias cuentas o comunidades, mensajes privados que nadie pidió, ni hacerse pasar por
+  una persona real.
+- **El Bot lo sabe:** `ver_ludus` le dice en qué fase está cada red, cuánto lleva hoy y qué le toca. Lo que depende
+  de vos (la bio, la etiqueta, la credencial) te lo pide.
+- **En el panel:** Puertas muestra la fase y las tareas de cada red. Conexiones → cualquier celda → «Reglas de la red»
+  muestra cómo declararse, los límites oficiales, lo prohibido y las fuentes de cada una.
+
+Si una red cambia sus reglas, se cambia en `ludus/rodaje.py` (con su fuente) y en su test (`tests/test_rodaje.py`).
 
 ## Su ficha
 

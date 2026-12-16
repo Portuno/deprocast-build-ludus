@@ -19,7 +19,7 @@ from ludus.models import BotConfig, ChannelConfig, Mode, Persona
 _REAL_CLIENT = httpx.AsyncClient
 OWNER = {"base": "https://deprocast.test", "token": "dpc_tokendeldueno0000000"}
 BOT_TOKEN = "dpc_tokendelbotgalturn000000"
-DISCLOSED = ChannelConfig(enabled=True, profile_disclosed=True, daily_limit=5)
+DISCLOSED = ChannelConfig(enabled=True, profile_disclosed=True, daily_limit=5, etiquetada=True)
 
 
 def say(text):

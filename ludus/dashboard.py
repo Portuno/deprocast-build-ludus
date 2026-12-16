@@ -418,19 +418,35 @@ function tabPuertas(b, p, f) {
         el("div", { class: "row" }, el("label", { class: "row" }, en, "activa"), el("label", { class: "row" }, dis, "bio declarada"),
           g.handle ? el("span", { class: "muted", textContent: "@" + g.handle.replace(/^@/, "") }) : null),
         el("div", { class: "faint", textContent: g.credential_ref ? `Credencial «${g.credential_ref}»: ${g.credential_present ? "presente" : "falta (variable " + g.env_var + ")"}` : "Sin credencial asignada" }),
-        res),
-      test, puertaForm(p, g, cfg)));
+        rodajeInfo(f.rodaje && f.rodaje[g.channel]), res),
+      test, puertaForm(p, g, cfg, f.rodaje && f.rodaje[g.channel])));
   }
   b.append(box);
 }
 
+// El rodaje lo decide el código (ludus/rodaje.py): acá solo se muestra en qué fase está y qué le toca.
+function rodajeInfo(e) {
+  if (!e || !e.rodaje) return null;
+  const fase = e.sin_fecha ? "Rodaje: sin fecha de alta (se toma como rodada)"
+    : `Rodaje: ${e.fase_nombre}` + (e.hasta_dia ? `, día ${e.dia} de ${e.hasta_dia}` : "");
+  const hoy = ` · hoy ${e.posts_hoy}/${e.tope_posts} posteos, ${e.respuestas_hoy}/${e.tope_respuestas} respuestas`;
+  return el("div", {},
+    el("div", { class: "faint", textContent: fase + hoy }),
+    e.falta_etiqueta ? el("div", { class: "bad", textContent: "Falta la etiqueta de cuenta automatizada: no publica hasta que la actives. " + e.etiqueta }) : null,
+    e.tareas.length > 0 && e.fase !== "en_marcha" ? el("details", {}, el("summary", { class: "faint", textContent: "Qué le toca en esta fase" }),
+      el("ul", { style: { margin: "4px 0", paddingLeft: "20px" } }, e.tareas.map(t => el("li", { class: "faint", textContent: t })))) : null);
+}
+
 // Configurar una red sin tocar JSON. El secreto nunca pasa por acá: va en una variable del servidor.
-function puertaForm(p, g, cfg) {
+function puertaForm(p, g, cfg, rod) {
   const txt = (v, ph) => el("input", { type: "text", value: v || "", placeholder: ph || "" });
   const f = { handle: txt(cfg.handle, "@usuario"), ref: txt(cfg.credential_ref, g.suggested_ref),
     via: el("select", {}, el("option", { value: "api", textContent: "por API (driver de Ludus)" }), el("option", { value: "computer", textContent: "por el Computer (navegador, siempre supervisado)" })),
     page: el("input", { type: "url", value: cfg.page_url || "", placeholder: "https://… (dónde empieza el Computer)" }),
-    lim: el("input", { type: "number", min: 0, max: 50, value: cfg.daily_limit ?? 3 }), tone: txt(cfg.tone, "más corto y directo que en otras redes…") };
+    lim: el("input", { type: "number", min: 0, max: 50, value: cfg.daily_limit ?? 3 }), tone: txt(cfg.tone, "más corto y directo que en otras redes…"),
+    // Sin fecha, la cuenta se toma como rodada: al configurarla por primera vez se propone hoy (cuenta nueva).
+    alta: el("input", { type: "date", value: cfg.alta || (cfg.handle || cfg.credential_ref ? "" : new Date().toISOString().slice(0, 10)) }),
+    eti: el("input", { type: "checkbox", checked: !!cfg.etiquetada }) };
   f.via.value = cfg.via || "api";
   const envName = () => "LUDUS_SECRET_" + (f.ref.value.trim() || g.suggested_ref).toUpperCase();
   const envBox = el("pre", { class: "secret" });
@@ -443,7 +459,10 @@ function puertaForm(p, g, cfg) {
       el("div", {}, el("label", { class: "f", textContent: "Usuario en la red" }), f.handle),
       el("div", {}, el("label", { class: "f", textContent: "Nombre de su credencial" }), f.ref),
       el("div", {}, el("label", { class: "f", textContent: "Cómo publica" }), f.via),
-      el("div", {}, el("label", { class: "f", textContent: "Máximo por día" }), f.lim)),
+      el("div", {}, el("label", { class: "f", textContent: "Máximo por día (ya rodada)" }), f.lim),
+      el("div", {}, el("label", { class: "f", textContent: "Alta de la cuenta (para el rodaje; vacío = ya rodada)" }), f.alta),
+      rod && rod.etiqueta_obligatoria ? el("div", {}, el("label", { class: "f", textContent: "Declarada como automatizada" }),
+        el("label", { class: "row faint" }, f.eti, rod.etiqueta)) : null),
     el("label", { class: "f", textContent: "Página del personaje (para el Computer)" }), f.page,
     el("label", { class: "f", textContent: "Tono en esta red (opcional)" }), f.tone,
     el("label", { class: "f", textContent: "La llave va en el servidor, nunca acá: en NaN, variable de entorno «Sensitive» (la app se reinicia sola)" }), envBox,
@@ -454,7 +473,8 @@ function puertaForm(p, g, cfg) {
         const np = (await api("/personas/" + p.id)).persona;
         const prev = np.channels[g.channel] || { enabled: false, profile_disclosed: false };
         np.channels[g.channel] = { ...prev, handle: f.handle.value.trim().replace(/^@/, ""), credential_ref: f.ref.value.trim() || g.suggested_ref,
-          via: f.via.value, page_url: f.page.value.trim(), daily_limit: Math.max(0, Number(f.lim.value) || 0), tone: f.tone.value.trim() };
+          via: f.via.value, page_url: f.page.value.trim(), daily_limit: Math.max(0, Number(f.lim.value) || 0), tone: f.tone.value.trim(),
+          alta: f.alta.value, etiquetada: f.eti.checked };
         await api("/personas/" + p.id, { method: "PUT", body: JSON.stringify(np) });
         route();
       } catch (err) { msg.className = "bad"; msg.textContent = err.message; e.target.disabled = false; } } }), msg));
@@ -616,6 +636,21 @@ async function viewBorradores(v) {
 const CELL = { lista: ["●", "ok", "Lista"], falta_bio: ["◐", "warn", "Falta bio"], falta_credencial: ["○", "bad", "Falta llave"],
   por_computer: ["◆", "ok", "Computer"], computer_no: ["✕", "bad", "No permitido"],
   sin_driver: ["·", "faint", "Sin driver"], apagada: ["–", "faint", "Apagada"], sin_puerta: ["□", "faint", "No está"] };
+// Las reglas de cada red (ludus/rodaje.py): cumplirlas, no esquivarlas.
+function reglasRed(r) {
+  if (!r) return null;
+  const lista = xs => el("ul", { style: { margin: "0 0 6px", paddingLeft: "20px" } }, xs.map(t => el("li", { class: "faint", textContent: t })));
+  return el("details", { style: { marginTop: "10px" } }, el("summary", { textContent: "Reglas de la red y rodaje de una cuenta nueva" }),
+    r.etiqueta ? el("p", { class: "muted", textContent: (r.etiqueta_obligatoria ? "Obligatorio: " : "") + r.etiqueta }) : null,
+    r.limites.length ? [el("label", { class: "f", textContent: "Límites" }), lista(r.limites)] : null,
+    r.rodaje ? [el("label", { class: "f", textContent: "Rodaje (lo aplica Ludus solo, según la fecha de alta)" }),
+      lista(r.fases.map(f => `${f.nombre} (día ${f.desde}${f.hasta ? "–" + (f.hasta - 1) : " en adelante"}): ` +
+        (f.posts === null ? "su máximo por día" : `${f.posts} posteo${f.posts === 1 ? "" : "s"}`) + ` y ${f.posts === null ? "hasta " : ""}${f.respuestas} respuestas por día (nunca más que su máximo)`))] : null,
+    el("label", { class: "f", textContent: "Nunca" }), lista(r.prohibido),
+    r.fuentes.length ? [el("label", { class: "f", textContent: "Fuentes" }), el("ul", { style: { margin: "0", paddingLeft: "20px" } },
+      r.fuentes.map(u => el("li", {}, el("a", { href: u, target: "_blank", rel: "noopener", textContent: u }))))] : null);
+}
+
 async function viewConexiones(v) {
   let m, cs; try { [m, cs] = await Promise.all([api("/connections/matrix"), api("/connections")]); } catch (e) { return v.append(fail(e)); }
   const byCh = Object.fromEntries(cs.map(c => [c.channel, c]));
@@ -634,13 +669,14 @@ async function viewConexiones(v) {
         el("label", { class: "f", textContent: "Publicar lo aprobado (te pide confirmación en cada envío)" }),
         el("pre", { class: "code", textContent: `LUDUS_ADMIN_TOKEN=… python -m ludus.computer cola --ludus ${location.origin}` }),
       ] : [
-        el("label", { class: "f", textContent: "Variable de entorno en Vercel (marcala como Sensitive)" }),
+        el("label", { class: "f", textContent: "Variable de entorno del servidor (en NaN, marcala como Sensitive)" }),
         el("pre", { class: "code", textContent: g.env_var }),
         el("label", { class: "f", textContent: "Valor: un JSON con esta forma" }),
         el("pre", { class: "code", textContent: JSON.stringify(con.secret_example) }),
         el("label", { class: "f", textContent: "Pasos" }),
         el("ol", { style: { margin: "0", paddingLeft: "20px" } }, con.steps.map(t => el("li", { textContent: t, style: { marginBottom: "4px" } }))),
       ]),
+      reglasRed(con.reglas),
       g.state === "sin_puerta" || g.state === "apagada" ? el("p", { class: "warn", textContent: `Para usarla, activala en la ficha del personaje (tenants/*.json → channels.${g.channel}.enabled) o en su pestaña Puertas.` }) : null,
       g.state === "falta_bio" ? el("p", { class: "warn", textContent: "La llave está. Cuando la bio declare la ficción, marcá «bio declarada» en Puertas (y en tenants/*.json para que sobreviva a los reinicios)." }) : null,
       el("div", { class: "row", style: { marginTop: "12px" } },

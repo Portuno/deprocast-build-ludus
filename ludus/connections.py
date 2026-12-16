@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
 
-from . import computer, vault
+from . import computer, rodaje, vault
 from .drivers import REGISTRY
 from .governance import CHANNEL_FLOOR
 from .models import Channel, Persona
@@ -39,7 +39,7 @@ CONNECTORS: dict[Channel, Connector] = {
         steps=("Crear la cuenta en bsky.app con el correo del personaje.",
                "Bio: «Personaje de ficción · cuenta automatizada con IA».",
                "Ajustes → Privacidad y seguridad → Contraseñas de app → crear una.",
-               "Cargar la variable en Vercel y pulsar «Probar»."),
+               "Cargar la variable en el servidor (en NaN, Sensitive) y pulsar «Probar»."),
         secret_example={"identifier": "personaje.bsky.social", "app_password": "xxxx-xxxx-xxxx-xxxx"}),
     Channel.x: Connector(
         "X", "api", "Token OAuth 2.0 de usuario con tweet.read, tweet.write y users.read", ["access_token"],
@@ -52,7 +52,7 @@ CONNECTORS: dict[Channel, Connector] = {
                "Ajustes → Tu cuenta → Información de la cuenta → Automatización: vincularla a tu cuenta.",
                "En developer.x.com crear proyecto y app; activar OAuth 2.0 (app de tipo «Web App»).",
                "Autorizar la app con la cuenta del personaje (scopes tweet.read tweet.write users.read offline.access).",
-               "Cargar el access_token en Vercel y pulsar «Probar»."),
+               "Cargar el access_token en el servidor y pulsar «Probar»."),
         secret_example={"access_token": "…"}),
     Channel.threads: Connector(
         "Threads", "api", "Token de larga duración de la API de Threads con threads_basic y threads_content_publish",
@@ -63,7 +63,7 @@ CONNECTORS: dict[Channel, Connector] = {
                "En developers.facebook.com crear una app con el caso de uso «Acceder a la API de Threads».",
                "Agregar la cuenta del personaje como probador de Threads y aceptar la invitación desde Threads.",
                "Generar el token desde el explorador de la app y canjearlo por uno de larga duración.",
-               "Cargar la variable en Vercel y pulsar «Probar»."),
+               "Cargar la variable en el servidor (en NaN, Sensitive) y pulsar «Probar»."),
         secret_example={"access_token": "THAA…"}),
     Channel.instagram: Connector(
         "Instagram", "api",
@@ -79,7 +79,7 @@ CONNECTORS: dict[Channel, Connector] = {
                "Bio: «Personaje de ficción · creado con IA».",
                "En la misma app de Meta, agregar el producto Instagram → «API con inicio de sesión de Instagram».",
                "Agregar la cuenta como probador, aceptar la invitación y generar el token desde la app.",
-               "Cargar la variable en Vercel y pulsar «Probar»."),
+               "Cargar la variable en el servidor (en NaN, Sensitive) y pulsar «Probar»."),
         secret_example={"access_token": "IGAA…"}),
     Channel.facebook: Connector(
         "Facebook", "api", "Token de página con pages_manage_posts y pages_read_engagement",
@@ -93,7 +93,7 @@ CONNECTORS: dict[Channel, Connector] = {
                "Explorador de la Graph API: token de usuario con pages_manage_posts y pages_read_engagement, "
                "pedir /me/accounts y copiar el access_token y el id de la página (con token de usuario "
                "de larga duración, el de página no caduca).",
-               "Cargar la variable en Vercel y pulsar «Probar»."),
+               "Cargar la variable en el servidor (en NaN, Sensitive) y pulsar «Probar»."),
         secret_example={"page_id": "1234567890", "page_access_token": "EAA…"}),
     Channel.linkedin: Connector(
         "LinkedIn", "api", "OAuth de LinkedIn con w_organization_social (página) o w_member_social (perfil)",
@@ -106,7 +106,7 @@ CONNECTORS: dict[Channel, Connector] = {
                "En linkedin.com/developers crear una app asociada a esa página.",
                "Pedir el producto «Community Management API» y esperar la aprobación.",
                "Generar el token con w_organization_social (OAuth 2.0 tools de la app).",
-               "author_urn = urn:li:organization:<id de la página>. Cargar en Vercel y «Probar»."),
+               "author_urn = urn:li:organization:<id de la página>. Cargar en el servidor y «Probar»."),
         secret_example={"access_token": "AQV…", "author_urn": "urn:li:organization:123456"}),
     Channel.reddit: Connector(
         "Reddit", "api", "App «script» de la cuenta del personaje (OAuth, contraseña)",
@@ -117,7 +117,7 @@ CONNECTORS: dict[Channel, Connector] = {
         steps=("Crear la cuenta; en el perfil, declarar que es un personaje de ficción con IA.",
                "reddit.com/prefs/apps → crear app de tipo «script» (si pide solicitar acceso, completar el formulario).",
                "Poner en `communities` del canal el subreddit donde abre posts (p. ej. r/tusubreddit), con permiso de su moderación.",
-               "Cargar la variable en Vercel y pulsar «Probar»."),
+               "Cargar la variable en el servidor (en NaN, Sensitive) y pulsar «Probar»."),
         secret_example={"client_id": "…", "client_secret": "…", "username": "personaje", "password": "…"}),
     Channel.mastodon: Connector(
         "Mastodon", "api", "Token de una app de la cuenta con write:statuses y read:accounts",
@@ -128,7 +128,7 @@ CONNECTORS: dict[Channel, Connector] = {
         steps=("Crear la cuenta en una instancia que permita bots (leer sus reglas).",
                "Preferencias → Perfil: marcar «Esta es una cuenta automatizada» y declarar la ficción en la bio.",
                "Preferencias → Desarrollo → Nueva aplicación con write:statuses y read:accounts; copiar el token.",
-               "Cargar la variable en Vercel y pulsar «Probar»."),
+               "Cargar la variable en el servidor (en NaN, Sensitive) y pulsar «Probar»."),
         secret_example={"instance": "https://mastodon.example", "access_token": "…"}),
     Channel.telegram: Connector(
         "Telegram", "api", "Bot de @BotFather, administrador de un canal del personaje",
@@ -139,7 +139,7 @@ CONNECTORS: dict[Channel, Connector] = {
         steps=("En Telegram, hablar con @BotFather → /newbot; guardar el token.",
                "Crear un canal (p. ej. @galturn_sombras) con la ficción declarada en la descripción.",
                "Agregar el bot como administrador del canal con permiso para publicar y borrar.",
-               "chat_id = @nombre_del_canal. Cargar en Vercel y «Probar»."),
+               "chat_id = @nombre_del_canal. Cargar en el servidor y «Probar»."),
         secret_example={"bot_token": "123456:ABC…", "chat_id": "@canal_del_personaje"}),
     Channel.discord: Connector(
         "Discord", "api", "Webhook de un canal del servidor", ["webhook_url"],
@@ -148,7 +148,7 @@ CONNECTORS: dict[Channel, Connector] = {
         account="Canal en un servidor de Discord",
         steps=("En el servidor: Ajustes del canal → Integraciones → Webhooks → Nuevo webhook.",
                "Ponerle el nombre y el retrato del personaje; copiar la URL.",
-               "Cargar la variable en Vercel y pulsar «Probar»."),
+               "Cargar la variable en el servidor (en NaN, Sensitive) y pulsar «Probar»."),
         secret_example={"webhook_url": "https://discord.com/api/webhooks/…/…"}),
     Channel.forum: Connector(
         "Foros (Discourse)", "api", "Clave de API del foro para el usuario del personaje",
@@ -159,7 +159,7 @@ CONNECTORS: dict[Channel, Connector] = {
         steps=("Pedir permiso por escrito a la administración del foro.",
                "Que te creen o te den una clave de API para el usuario del personaje.",
                "En `communities` del canal, el id numérico de la categoría donde abre temas.",
-               "Cargar la variable en Vercel y pulsar «Probar»."),
+               "Cargar la variable en el servidor (en NaN, Sensitive) y pulsar «Probar»."),
         secret_example={"base_url": "https://foro.example", "api_key": "…", "api_username": "personaje"}),
     Channel.tiktok: Connector(
         "TikTok", "planned", "Content Posting API (requiere auditoría de la app)",
@@ -185,7 +185,7 @@ CELL_STATES = {
     "sin_puerta": "El personaje no tiene esta red en su ficha",
     "apagada": "Configurada pero desactivada",
     "sin_driver": "Ludus todavía no publica en esta red",
-    "falta_credencial": "Falta cargar la credencial en Vercel",
+    "falta_credencial": "Falta cargar la credencial en el servidor",
     "falta_bio": "Falta confirmar que el perfil declara la ficción",
     "computer_no": "Marcada para el Computer, pero en esta red el Computer no actúa (usar la API o a mano)",
     "por_computer": "La publica el Computer en tu máquina, con tu aprobación en cada envío",
@@ -206,6 +206,7 @@ def describe() -> list[dict]:
     for ch, c in CONNECTORS.items():
         d = asdict(c) | {"channel": ch.value, "has_driver": ch in REGISTRY, "steps": list(c.steps)}
         d["floor"] = CHANNEL_FLOOR[ch].value if ch in CHANNEL_FLOOR else ""
+        d["reglas"] = rodaje.guia(ch)  # cómo declararse, límites, lo prohibido y el rodaje de una cuenta nueva
         site = computer.site_for(ch)
         d["computer"] = {"policy": site.policy, "note": site.note, "account": site.account} if site else None
         out.append(d)

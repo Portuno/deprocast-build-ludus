@@ -35,11 +35,11 @@ from zoneinfo import ZoneInfo
 
 import httpx
 
-from . import archivos, computer, cuentas, memoria, permisos, pipeline, rutinas, shell, vault
+from . import archivos, computer, connections, cuentas, memoria, permisos, pipeline, rodaje, rutinas, shell, vault
 from .config import Settings
 from .db import Store
 from .llm import BudgetedLLM
-from .models import Event, Mode, Persona, Source
+from .models import Channel, Event, Mode, Persona, Source
 
 MODELO_DEFECTO = "deepseek-v4-flash"
 NAN_BASE = "https://api.nan.builders/v1"
@@ -552,6 +552,9 @@ class Bots:
             "- Si algo conviene hacerlo solo y con horario, proponé una rutina (programar_rutina): tu dueño la activa.",
             "- Algunas herramientas le piden permiso a tu dueño (una tarjeta). Si te lo niega o una regla lo bloquea, "
             "no lo intentes por otro camino.",
+            "- Cada red tiene su rodaje (ver_ludus): en una cuenta nueva, primero presentarse y conversar, después "
+            "difundir. Respetá los topes del día y las tareas de la fase. Nunca sigas en masa, pidas interacción ni "
+            "repitas textos. Lo que dependa de tu dueño (bio, etiqueta de automatizada, credencial), pedíselo.",
             "- Respondé corto y concreto, en el idioma de tu dueño. Nada de relleno.",
         ]
         if p.taboo_topics:
@@ -990,7 +993,16 @@ class Bots:
         drafts = self.store.list_drafts(persona_id=p.id)[:10]
         chans = [f"{ch.value}{'' if c.enabled else ' (apagado)'}" for ch, c in p.channels.items()]
         lines = [f"Modo: {p.mode.value}. Canales: {', '.join(chans) or 'ninguno'}.",
-                 f"Kill switch: {'encendido' if self.store.killed() else 'apagado'}.", "Borradores recientes:"]
+                 f"Kill switch: {'encendido' if self.store.killed() else 'apagado'}."]
+        for x in connections.persona_status(p):
+            if not x["configured"]:
+                continue
+            ch = Channel(x["channel"])
+            e = rodaje.estado(p, ch, p.channels[ch], self.store)
+            lines.append(f"- {x['label']} (@{x['handle'] or '?'}): {x['state_label']}. Rodaje: {rodaje.resumen(e)}.")
+            if e["tareas"] and e["fase"] != "en_marcha":
+                lines.append("  Tareas de esta fase: " + " / ".join(e["tareas"]))
+        lines.append("Borradores recientes:")
         lines += [f"- {d['created_at'][:16]} {d['channel']} · {d['status']}: {' '.join(d['body'])[:140]}" for d in drafts]
         return "\n".join(lines if drafts else lines[:-1] + ["Sin borradores todavía."])
 

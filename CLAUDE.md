@@ -24,6 +24,11 @@ Para sumar una red:
 
 No se usan navegadores antidetect, proxies para esquivar detección ni scraping de sesiones.
 
+Rodaje y reglas de cada red (`ludus/rodaje.py`): son para cumplir las reglas de la red, nunca para esquivar su detección.
+Las fases y los topes los decide el código en `rules.check` (posteos y respuestas por separado, nunca más que `daily_limit`).
+Cada red lleva sus fuentes en `REDES`. Una red nueva entra con su `Red` (etiqueta, límites, prohibido, fuentes).
+Si la red exige etiqueta de automatizada, ponele `etiqueta_obligatoria`: sin `etiquetada` no publica.
+
 ## El Computer (`ludus/computer.py`)
 
 - Solo actúa en sitios de `SITES` cuya política lo permita. Un sitio nuevo entra con su política y la nota de por qué.
