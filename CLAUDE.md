@@ -60,6 +60,20 @@ Si la red exige etiqueta de automatizada, ponele `etiqueta_obligatoria`: sin `et
 - Computer de casa (`ludus/casa.py`): `python -m ludus.casa` abre un túnel rápido, levanta la estación en 127.0.0.1 con ventana y se registra (`PUT /computer/estacion`, token cifrado en `llaves`, en `mcp.SIN_MCP`). Vence sola a los `VIGENCIA` sin latido. Mientras vale, `Bots.computer()` y `/computer/acceso` la usan antes que la de adentro.
 - Adentro de Ludus (`estacion.integrable()`): montada en `/estacion` con `token_integrado()` (derivado del token del dueño, nunca impreso). El panel lo pide a `GET /computer/acceso`, que no va por MCP (`mcp.SIN_MCP`). `nube.py` no reinicia mientras un Computer está ocupado.
 
+## Ludus en tu compu y mudanza (`ludus/local.py`, `ludus/mudanza.py`)
+
+- `GET /respaldo` (token del dueño, en `mcp.SIN_MCP`): la base (copia en caliente con `sqlite3.backup`), las carpetas de los Bots y un manifiesto.
+  - De las variables viajan solo los NOMBRES (`mudanza.variables_a_llevar`), nunca un valor. Tampoco viajan los perfiles del navegador ni las capturas.
+  - Con `cerrar=1` el origen queda con kill switch y la marca `mudado`. Se audita antes de copiar y se apaga después: la copia llega prendida.
+  - Apagar el kill switch borra la marca.
+- `mudanza.instalar` solo acepta `ludus.db`, `manifiesto.json` y `bots/…`: archivos y carpetas, sin rutas absolutas, `..` ni enlaces, con topes.
+  - Lo que había antes queda al lado (`*.antes-<fecha>`).
+  - El Computer de casa registrado en el origen no se hereda.
+- `python -m ludus.local`: datos en `~/.local/share/ludus` (o `LUDUS_HOME`), variables en `~/.config/ludus/entorno` (600; carpeta 700).
+  - Escucha solo en 127.0.0.1. Con pantalla, `LUDUS_COMPUTER_VENTANA=1` muestra el navegador del Computer.
+  - `escritorio` escribe un servicio de usuario de systemd, un `.desktop` y el ícono.
+  - Lo que `preparar_entorno` toca en `os.environ`: en tests, aislalo (`monkeypatch.setattr(os, "environ", dict(os.environ))`).
+
 ## Memoria (`ludus/memoria.py`)
 
 - La memoria vive en la cuenta de Deprocast de cada personaje (`deprocast_ref`). Ludus guarda solo una copia del perfil.

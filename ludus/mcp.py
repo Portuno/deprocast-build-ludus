@@ -41,6 +41,8 @@ SIN_MCP: dict[str, str] = {
     "DELETE /computer/estacion": "la da de baja la estación de casa al cerrarse",
     "PUT /llaves/{ref}": "los secretos de las redes los carga solo una persona, en el panel",
     "DELETE /llaves/{ref}": "los secretos de las redes los maneja solo una persona, en el panel",
+    "GET /respaldo": "baja la base entera (con las llaves cifradas) y puede apagar este Ludus: solo el dueño, "
+                     "con `python -m ludus.local traer`",
 }
 
 COVERAGE: dict[str, str] = {

@@ -322,7 +322,13 @@ Los Bots necesitan un proceso que siga vivo mientras trabajan, un reloj para las
 Vercel no da ninguna de las tres cosas. El repo trae un `Dockerfile` en la raíz que sirve tal cual en una app de NaN
 Builders o en cualquier máquina con Docker.
 
-### En NaN Builders (recomendado)
+### En tu compu (Linux)
+
+Todo Ludus en tu máquina, con su Computer adentro y tu conexión (LinkedIn ve una casa, no un datacenter). Un comando
+trae todo desde NaN y lo deja apagado; otro lo pone en el menú de aplicaciones. Mientras la compu está apagada, los
+Bots no trabajan. Paso a paso en [deploy/local](deploy/local/README.md).
+
+### En NaN Builders
 
 1. NaN → *Apps* → *New App*: tu espacio, la instalación de GitHub y el repo `deprocast-build-ludus`. NaN construye el
    `Dockerfile` de la raíz.

@@ -4,16 +4,19 @@ from __future__ import annotations
 import asyncio
 import hmac
 import os
+import shutil
+import tempfile
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 import httpx
 
 from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Request
-from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, Response, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, Response, StreamingResponse
 from pydantic import BaseModel
 
 from . import dashboard as dashboard_page
-from . import archivos, bots, cards, computer, casa, connections, cuentas, estacion, llaves, radar, rodaje, governance, mcp, memoria, permisos, personas, pipeline, plan, seed, shell, telegram, vault
+from . import archivos, bots, cards, computer, casa, connections, cuentas, estacion, llaves, radar, rodaje, governance, mcp, memoria, mudanza, permisos, personas, pipeline, plan, seed, shell, telegram, vault
 from .portraits import PORTRAITS
 from .config import Settings, get_settings, on_vercel
 from .db import PENDING, Store
@@ -111,6 +114,8 @@ def create_app(store: Store | None = None, llm: LLM | None = None, s: Settings |
         station = estacion.Station(None if isinstance(llm, FakeLLM) else llm,
                                    os.environ.get("LUDUS_COMPUTER_MODEL", s.auditor_model),
                                    api=computer.LudusAPI(f"http://127.0.0.1:{os.environ.get('PORT', '3000')}", s.admin_token),
+                                   # en tu compu (`python -m ludus.local`) el navegador se ve también como ventana
+                                   headless=os.environ.get("LUDUS_COMPUTER_VENTANA") != "1",
                                    max_abiertas=int(os.environ.get("LUDUS_COMPUTER_MAX", "2")))
         engine.station = station
 
@@ -569,6 +574,9 @@ def create_app(store: Store | None = None, llm: LLM | None = None, s: Settings |
     @app.post("/killswitch", dependencies=[Depends(admin)])
     def killswitch(body: KillSwitch):
         store.set_flag("kill_switch", "on" if body.on else "off")
+        if not body.on and store.get_flag(mudanza.FLAG):  # volver a prenderlo deshace la marca de mudanza
+            store.conn.execute("DELETE FROM flags WHERE key=?", (mudanza.FLAG,))
+            store.conn.commit()
         store.audit(body.actor, "kill_switch", None, {"on": body.on})
         return {"kill_switch": body.on}
 
@@ -579,7 +587,24 @@ def create_app(store: Store | None = None, llm: LLM | None = None, s: Settings |
                 "llm": "simulado" if isinstance(llm, FakeLLM) else "real",
                 "storage_ephemeral": str(s.db_path).startswith("/tmp"),
                 "computer_url": s.computer_url if s.computer_url.startswith("https://") else "",
-                "computer_integrado": station is not None}
+                "computer_integrado": station is not None,
+                "mudado": store.get_flag(mudanza.FLAG) or ""}
+
+    @app.get("/respaldo", dependencies=[Depends(admin)])
+    def respaldo(background: BackgroundTasks, cerrar: bool = False):
+        """Todo este Ludus en un .tar.gz (base y carpetas de los Bots) para mudarlo. Con `cerrar`, queda apagado."""
+        if not s.admin_token:
+            raise HTTPException(403, "sin LUDUS_ADMIN_TOKEN no se baja la base entera")
+        tmp = Path(tempfile.mkdtemp(prefix="ludus-respaldo-")) / "ludus-respaldo.tar.gz"
+        # Se audita antes de copiar, así la base mudada recuerda de dónde vino. El apagado va después:
+        # la copia tiene que llegar prendida.
+        store.audit("dueño", "respaldo", None, {"cerrar": cerrar})
+        mudanza.armar(store, s.db_path, tmp, os.environ.get("LUDUS_COMMIT", ""))
+        if cerrar:
+            mudanza.cerrar(store)
+        background.add_task(shutil.rmtree, tmp.parent, True)
+        return FileResponse(tmp, media_type="application/gzip", filename="ludus-respaldo.tar.gz",
+                            headers={"Cache-Control": "no-store"})
 
     @app.get("/llaves", dependencies=[Depends(admin)])
     def keys_list():

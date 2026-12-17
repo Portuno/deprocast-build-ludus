@@ -254,7 +254,8 @@ async function loadStatus() {
     $("#kill").textContent = st.kill_switch ? "Kill switch ACTIVO" : "Kill switch";
     $("#npend").textContent = st.pending ? "· " + st.pending : "";
     const b = [];
-    if (st.kill_switch) b.push("Kill switch activo: ningún personaje genera ni publica.");
+    if (st.mudado) b.push("Este Ludus se mudó a tu compu (" + st.mudado.slice(0, 16).replace("T", " ") + " UTC) y quedó apagado. Si querés volver a usarlo acá, apagá el kill switch.");
+    else if (st.kill_switch) b.push("Kill switch activo: ningún personaje genera ni publica.");
     if (st.llm === "simulado") b.push("LLM simulado: los textos son de demostración. Configurá LUDUS_LLM_BASE_URL para usar un modelo real.");
     if (st.storage_ephemeral) b.push("Almacenamiento temporal: la base está en /tmp y se borra con cada reinicio (chats, rutinas, archivos y borradores). En NaN, montá un disco en /data. La ficha permanente de cada personaje vive en tenants/*.json.");
     if (!st.auth) b.push("Sin LUDUS_ADMIN_TOKEN: cualquiera con la URL puede operar este panel y el MCP.");
