@@ -13,7 +13,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, Res
 from pydantic import BaseModel
 
 from . import dashboard as dashboard_page
-from . import archivos, bots, cards, computer, connections, cuentas, estacion, llaves, radar, rodaje, governance, mcp, memoria, permisos, personas, pipeline, plan, seed, shell, telegram, vault
+from . import archivos, bots, cards, computer, casa, connections, cuentas, estacion, llaves, radar, rodaje, governance, mcp, memoria, permisos, personas, pipeline, plan, seed, shell, telegram, vault
 from .portraits import PORTRAITS
 from .config import Settings, get_settings, on_vercel
 from .db import PENDING, Store
@@ -44,6 +44,11 @@ class RoutineIn(BaseModel):
     tarea: str | None = None
     activa: bool | None = None
     actor: str = "operador"
+
+
+class EstacionIn(BaseModel):
+    url: str
+    token: str
 
 
 class RadarIn(BaseModel):
@@ -595,9 +600,30 @@ def create_app(store: Store | None = None, llm: LLM | None = None, s: Settings |
             raise HTTPException(404, "no hay una llave guardada con ese nombre")
         return {"ok": True}
 
+    @app.get("/computer/estacion", dependencies=[Depends(admin)])
+    def home_station():
+        """¿Hay un Computer de casa conectado? (ludus/casa.py). Sin token."""
+        return casa.estado(store)
+
+    @app.put("/computer/estacion", dependencies=[Depends(admin)])
+    def home_station_put(body: EstacionIn):
+        """Lo llama `python -m ludus.casa` al prender tu Computer de casa (y cada pocos minutos)."""
+        try:
+            return casa.registrar(store, body.url, body.token)
+        except llaves.LlaveError as e:
+            raise HTTPException(409, str(e))
+
+    @app.delete("/computer/estacion", dependencies=[Depends(admin)])
+    def home_station_delete():
+        return {"ok": casa.baja(store)}
+
     @app.get("/computer/acceso", dependencies=[Depends(admin)])
     def computer_access():
-        """La dirección de la estación integrada, con su token. Solo para el panel: no va por MCP (da el control)."""
+        """La dirección de la estación, con su token: la de casa si está prendida, si no la de adentro.
+        Solo para el panel: no va por MCP (da el control)."""
+        ext = casa.registrada(store)
+        if ext:
+            return {"url": f"{ext[0]}/#t={ext[1]}", "casa": True, "agente": True, "memoria": None}
         if not station:
             raise HTTPException(404, "este Ludus no trae el Computer (falta Playwright, o LUDUS_COMPUTER=0)")
         return {"url": f"/estacion/#t={station_token}", "max": station.max_abiertas, "agente": bool(station.llm),

@@ -800,8 +800,15 @@ function estacionURL(raw) {
 async function viewComputer(v) {
   let st = state.status || {};
   if (!("computer_url" in st)) { try { st = await api("/status"); } catch {} }
-  if (st.computer_integrado) {
-    let acc; try { acc = await api("/computer/acceso"); } catch (e) { return v.append(fail(e)); }
+  let acc = null; try { acc = await api("/computer/acceso"); } catch {}
+  if (acc && acc.casa) {
+    v.append(el("h2", { textContent: "Computer" }),
+      el("p", { class: "lede", textContent: "Tu Computer de casa está prendido: los navegadores corren en tu compu, con tu conexión, y los ves también acá. Cuando lo cierres (Ctrl+C), Ludus vuelve a usar el de adentro." }),
+      el("iframe", { src: acc.url, title: "Computer de casa", allow: "clipboard-read; clipboard-write",
+        style: { width: "100%", height: "82vh", border: "1px solid var(--line)", borderRadius: "14px", background: "#14120f" } }));
+    return;
+  }
+  if (st.computer_integrado && acc) {
     v.append(el("h2", { textContent: "Computer" }),
       el("p", { class: "lede", textContent: `Un navegador por personaje, acá mismo en Ludus. Elegí de quién arriba (o abrilo desde la ficha de cada Bot), abrí el sitio, tomá el control e iniciá sesión: la contraseña va directo a ese navegador y no se guarda; queda solo su sesión, en el disco del servidor. Hasta ${acc.max} navegadores abiertos a la vez.` + (acc.agente ? "" : " Sin LLM (LUDUS_LLM_BASE_URL) el agente no lee ni publica: solo vos.") }),
       el("iframe", { src: acc.url, title: "Computer de Ludus", allow: "clipboard-read; clipboard-write",

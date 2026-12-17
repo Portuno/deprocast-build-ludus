@@ -6,8 +6,8 @@
 > variables. Tope de navegadores abiertos: `LUDUS_COMPUTER_MAX` (2 por defecto adentro de Ludus). `LUDUS_COMPUTER=0`
 > la apaga. Los perfiles quedan en `/data/computer`.
 >
-> Una estación aparte (lo que sigue) conviene si querés que LinkedIn vea una conexión de tu casa en vez de la de un
-> datacenter, o si el servidor de Ludus tiene poca memoria.
+> **¿Solo de a tandas, desde tu compu?** Usá el [Computer de casa](../casa/README.md): un comando, sin Docker, dominio
+> ni variables en NaN. Lo que sigue es para una estación siempre prendida.
 
 La estación corre en una máquina siempre prendida y se publica con un **túnel de Cloudflare**:
 

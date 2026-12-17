@@ -35,7 +35,7 @@ from zoneinfo import ZoneInfo
 
 import httpx
 
-from . import archivos, computer, connections, cuentas, memoria, permisos, pipeline, radar, rodaje, rutinas, shell, vault
+from . import archivos, casa, computer, connections, cuentas, memoria, permisos, pipeline, radar, rodaje, rutinas, shell, vault
 from .config import Settings
 from .db import Store
 from .llm import BudgetedLLM
@@ -883,12 +883,16 @@ class Bots:
             f"- {d['channel']}: {d['status']} (id {d['id']})" for d in drafts)
 
     def computer(self) -> tuple[str, str] | None:
-        """(URL, token) de una estación aparte, si Ludus la conoce."""
+        """(URL, token) de una estación aparte, si Ludus la conoce: la de casa si está prendida (ludus/casa.py),
+        si no la de las variables. Con una estación aparte, la de adentro de Ludus no se usa."""
+        ext = casa.registrada(self.store)
+        if ext:
+            return ext
         url, tok = self.s.computer_url, os.environ.get("LUDUS_COMPUTER_TOKEN", "")
         return (url, tok) if url.startswith(("https://", "http://")) and len(tok) >= 24 else None
 
     def con_computer(self) -> bool:
-        return bool((self.station and self.station.llm) or self.computer())
+        return bool(self.computer() or (self.station and self.station.llm))
 
     def herramientas(self) -> list[dict]:
         if self.con_computer():
@@ -908,7 +912,7 @@ class Bots:
         if not radar.quedan_hoy(self.store, p.id, que):
             return f"ya sugeriste {radar.TOPE_DIA[que]} {que} hoy: es el tope del día, seguí mañana"
         espera = max(30.0, min(180.0, self.minutos * 60 * 0.5))
-        if self.station:
+        if self.station and not self.computer():
             try:
                 d = await self.station.radar(p.id, que, espera, pedido_por=f"el Bot de {p.name}")
             except computer.ComputerError as e:
@@ -971,7 +975,7 @@ class Bots:
     async def _t_computer_leer(self, p: Persona, a: dict, depth: int) -> str:
         sitio, url = str(a.get("sitio", "")).strip(), str(a.get("url", "") or "").strip()
         espera = max(30.0, min(240.0, self.minutos * 60 * 0.6))
-        if self.station and self.station.llm:  # la estación integrada: sin HTTP
+        if self.station and self.station.llm and not self.computer():  # la estación integrada: sin HTTP
             try:
                 d = await self.station.leer(p.id, sitio, url or None, espera, pedido_por=f"el Bot de {p.name}")
             except computer.ComputerError as e:

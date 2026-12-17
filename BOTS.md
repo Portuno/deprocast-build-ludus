@@ -184,6 +184,9 @@ publicás lo aprobado por el Computer y le contestás antes de cada envío.
   Si es de una red conocida, se abre con su perfil (LinkedIn usa tu sesión); si no, en «Web», el navegador del Bot.
   Ahí manejás vos: el agente no lee ni publica en «Web». No entra a direcciones internas (las del servidor, la red
   privada, los metadatos de la nube).
+- **LinkedIn, desde tu casa:** desde el servidor, LinkedIn pide captcha tras captcha (ve un datacenter). Prendé tu
+  [Computer de casa](deploy/casa/README.md) cuando lo quieras usar: corre en tu compu, con tu conexión, y mientras está
+  prendido el panel y los Bots lo usan en vez del de adentro.
 - **Memoria:** cada Chromium con LinkedIn usa unos 400 MB. Si el contenedor no tiene lugar, el Computer te avisa en vez
   de abrir (antes, el sistema mataba la app entera y el panel daba 503). En NaN conviene 1 GB o más; con 2 Computers
   abiertos, 2 GB. Abajo de la pantalla del Computer ves cuánto usa.

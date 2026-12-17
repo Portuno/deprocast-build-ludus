@@ -36,6 +36,9 @@ INSTRUCTIONS = (
 # Las únicas rutas que a propósito no van por MCP, con el porqué.
 SIN_MCP: dict[str, str] = {
     "GET /computer/acceso": "da el token para manejar el Computer (y contestar «¿publico?»): solo el panel",
+    "GET /computer/estacion": "el Computer de casa lo maneja la estación y el panel, no un agente",
+    "PUT /computer/estacion": "registra la estación de casa con su token: solo `python -m ludus.casa`",
+    "DELETE /computer/estacion": "la da de baja la estación de casa al cerrarse",
     "PUT /llaves/{ref}": "los secretos de las redes los carga solo una persona, en el panel",
     "DELETE /llaves/{ref}": "los secretos de las redes los maneja solo una persona, en el panel",
 }
