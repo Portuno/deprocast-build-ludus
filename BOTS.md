@@ -178,6 +178,14 @@ Computer». En NaN (o con el `Dockerfile` de la raíz) viene adentro de Ludus y 
 conecta una estación aparte ([deploy/estacion](deploy/estacion/README.md)). Ahí ves su pantalla en vivo, tomás el control para iniciar sesión,
 publicás lo aprobado por el Computer y le contestás antes de cada envío.
 
+- **Navegar lo que quieras:** en la barra escribí cualquier dirección (`google.com`, `linkedin.com/feed`…) y Enter.
+  Si es de una red conocida, se abre con su perfil (LinkedIn usa tu sesión); si no, en «Web», el navegador del Bot.
+  Ahí manejás vos: el agente no lee ni publica en «Web». No entra a direcciones internas (las del servidor, la red
+  privada, los metadatos de la nube).
+- **Memoria:** cada Chromium con LinkedIn usa unos 400 MB. Si el contenedor no tiene lugar, el Computer te avisa en vez
+  de abrir (antes, el sistema mataba la app entera y el panel daba 503). En NaN conviene 1 GB o más; con 2 Computers
+  abiertos, 2 GB. Abajo de la pantalla del Computer ves cuánto usa.
+
 Con el Computer adentro de Ludus y un LLM configurado (`LUDUS_LLM_BASE_URL`), o con una estación aparte
 (`LUDUS_COMPUTER_URL` y `LUDUS_COMPUTER_TOKEN`), el Bot puede usar
 `computer_leer`: lee una página en su Computer, solo en sitios donde el Computer puede actuar. Pide permiso cada vez

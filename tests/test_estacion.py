@@ -79,8 +79,10 @@ async def test_abre_y_transmite_la_pantalla(station):
     await st.handle({"t": "abrir", "persona": "g", "sitio": "linkedin"})
     assert sink.frames and sink.frames[-1][:3] == b"\xff\xd8\xff"  # JPEG
     assert sink.last("estado")["url"] == "https://www.linkedin.com/feed/"
-    await st.handle({"t": "abrir", "persona": "g", "sitio": "linkedin", "url": "https://evil.example/"})
-    assert "no es de LinkedIn" in sink.last("error")["texto"]
+    # una persona puede ir a cualquier sitio público, pero nunca a la red interna
+    for interna in ("http://127.0.0.1:3000/bots", "http://169.254.169.254/latest/meta-data/", "localhost:8000"):
+        await st.handle({"t": "abrir", "persona": "g", "sitio": "linkedin", "url": interna})
+        assert "no es un sitio público" in sink.last("error")["texto"], interna
     await st.handle({"t": "abrir", "persona": "g", "sitio": "forocoches"})
     assert "no actúa" in sink.last("error")["texto"]
 
@@ -276,3 +278,40 @@ def test_estacion_integrada_en_ludus(tmp_path, monkeypatch):
     monkeypatch.setenv("LUDUS_COMPUTER", "0")
     c2 = TestClient(create_app(s=get_settings()))
     assert c2.get("/computer/acceso", headers=h).status_code == 404
+
+
+async def test_la_persona_navega_cualquier_sitio_publico(tmp_path, monkeypatch):
+    pytest.importorskip("playwright.async_api")
+    from ludus import computer
+    monkeypatch.setenv("LUDUS_COMPUTER_DIR", str(tmp_path / "c"))
+    monkeypatch.setattr(computer, "host_publico", lambda h: h == "sitio.example")
+    pedidos = []
+
+    async def rutas(ctx):
+        async def fake(route):
+            pedidos.append(route.request.url)
+            await route.fulfill(status=200, content_type="text/html", body='<title>Sitio</title><img src="http://10.0.0.5/x.png">')
+        await _route(ctx)
+        await ctx.route(re.compile(r"https://sitio\.example/.*"), fake)
+
+    st = estacion.Station(on_context=rutas)
+    sink = Sink()
+    await st.join(sink, "g")
+    m = Mirador(st, sink)
+    try:
+        await m.handle({"t": "abrir", "persona": "g", "sitio": "linkedin", "url": "sitio.example/hola"})
+        e = sink.last("estado")
+        assert e["sitio"] == "web" and e["url"] == "https://sitio.example/hola"
+        assert "memoria" in e
+        # desde «web», escribir una URL de LinkedIn la abre en su sitio (con su perfil)
+        await m.handle({"t": "ir", "persona": "g", "url": "https://www.linkedin.com/feed/"})
+        assert sink.last("estado")["sitio"] == "linkedin"
+        # el agente no lee ni publica en «web»
+        with pytest.raises(computer.ComputerError):
+            await st.leer("g", "web", "https://sitio.example/", 5)
+        # sin memoria, avisa en vez de abrir
+        monkeypatch.setattr(computer, "memoria", lambda: {"limite_mb": 512, "uso_mb": 300})
+        await m.handle({"t": "abrir", "persona": "h", "sitio": "web", "url": "https://sitio.example/"})
+        assert "no hay memoria" in sink.last("error")["texto"]
+    finally:
+        await st.shutdown()

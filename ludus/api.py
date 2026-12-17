@@ -576,7 +576,8 @@ def create_app(store: Store | None = None, llm: LLM | None = None, s: Settings |
         """La dirección de la estación integrada, con su token. Solo para el panel: no va por MCP (da el control)."""
         if not station:
             raise HTTPException(404, "este Ludus no trae el Computer (falta Playwright, o LUDUS_COMPUTER=0)")
-        return {"url": f"/estacion/#t={station_token}", "max": station.max_abiertas, "agente": bool(station.llm)}
+        return {"url": f"/estacion/#t={station_token}", "max": station.max_abiertas, "agente": bool(station.llm),
+                "memoria": computer.memoria()}
 
     @app.get("/audit", dependencies=[Depends(admin)])
     def audit(limit: int = 200):

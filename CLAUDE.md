@@ -45,6 +45,8 @@ Si la red exige etiqueta de automatizada, ponele `etiqueta_obligatoria`: sin `et
   Mientras maneja el agente, la entrada humana se ignora. «Tomar» pausa al agente en `gate()`.
   Fuera de 127.0.0.1 exige `LUDUS_COMPUTER_TOKEN` fijo (24+), que nunca se imprime. El despliegue vive en `deploy/estacion/`.
   La versión de Playwright de los dos `Dockerfile` (raíz y `deploy/estacion/`) tiene que coincidir con la de su imagen base.
+- «web» (`SITES["web"]`): una persona navega a mano cualquier sitio público (la barra de URL elige el sitio que corresponde). El agente nunca actúa ahí (no está en `RUNNABLE`). Nada de red interna: `host_publico` al abrir y una ruta que corta IPs privadas en cada pedido.
+- Antes de abrir un navegador, `computer.hay_memoria()`: si el contenedor no tiene `LUDUS_COMPUTER_MIN_MB` libres, avisa en vez de que el sistema lo mate.
 - Adentro de Ludus (`estacion.integrable()`): montada en `/estacion` con `token_integrado()` (derivado del token del dueño, nunca impreso). El panel lo pide a `GET /computer/acceso`, que no va por MCP (`mcp.SIN_MCP`). `nube.py` no reinicia mientras un Computer está ocupado.
 
 ## Memoria (`ludus/memoria.py`)

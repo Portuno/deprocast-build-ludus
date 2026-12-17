@@ -27,9 +27,11 @@ from __future__ import annotations
 import argparse
 import asyncio
 import hashlib
+import ipaddress
 import json
 import os
 import re
+import socket
 import sys
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
@@ -76,6 +78,9 @@ SITES: dict[str, Site] = {
                     note="API abierta y gratuita: no hace falta navegador."),
     "reddit": Site("Reddit", ("reddit.com",), "https://www.reddit.com/", "https://www.reddit.com/login",
                    "usar_api", note="Tiene API; automatizar la web va contra sus normas."),
+    # Navegar a mano: cualquier sitio público, en el perfil de su navegador. El agente acá no hace nada
+    # (no está en RUNNABLE): ni lee ni publica. Es tu navegador, como en tu computadora.
+    "web": Site("Web (navegar a mano)", (), "about:blank", "about:blank", "a_mano", note="Solo vos, con tu mano."),
     "forocoches": Site("Forocoches", ("forocoches.com",), "https://forocoches.com/", "https://forocoches.com/",
                        "prohibido", note="Prohíbe bots y multicuentas."),
 }
@@ -107,8 +112,83 @@ def check_policy(site_key: str, write: bool) -> Site:
 
 
 def on_site(url: str, site: Site) -> bool:
-    host = (urlparse(url).hostname or "").lower()
+    u = urlparse(url)
+    host = (u.hostname or "").lower()
+    if not site.domains:  # «web»: cualquier sitio público
+        return u.scheme in ("http", "https") and ip_literal_publica(host)
     return any(host == d or host.endswith("." + d) for d in site.domains)
+
+
+_INTERNOS = ("localhost", "localhost.localdomain", "metadata.google.internal", "metadata")
+
+
+def ip_literal_publica(host: str) -> bool:
+    """Sin DNS (barato, para cada pedido): ni nombres internos ni IPs privadas escritas a mano."""
+    host = host.strip("[]").lower()
+    if not host or host in _INTERNOS or host.endswith((".internal", ".local", ".localhost")):
+        return False
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return "." in host  # un nombre: lo resuelve host_publico al navegar
+    return not (ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast
+                or ip.is_unspecified)
+
+
+def host_publico(host: str) -> bool:
+    """Con DNS: todas las direcciones del nombre son públicas (que el navegador no llegue a la red interna)."""
+    if not ip_literal_publica(host):
+        return False
+    try:
+        infos = socket.getaddrinfo(host, None)
+    except OSError:
+        return False
+    for *_, sa in infos:
+        ip = ipaddress.ip_address(sa[0])
+        if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast or ip.is_unspecified:
+            return False
+    return bool(infos)
+
+
+def site_for_url(url: str) -> str:
+    """El sitio de SITES de una URL; si no es de ninguno, «web»."""
+    for k, s in SITES.items():
+        if s.domains and on_site(url, s):
+            return k
+    return "web"
+
+
+# ---------- memoria del contenedor ----------
+
+def _leer_num(path: str) -> int | None:
+    try:
+        v = Path(path).read_text().strip()
+    except OSError:
+        return None
+    return int(v) if v.isdigit() else None
+
+
+def memoria() -> dict | None:
+    """Límite y uso de memoria del contenedor (cgroup v2 o v1), en MB. None si no hay límite o no se sabe."""
+    for lim_p, uso_p in (("/sys/fs/cgroup/memory.max", "/sys/fs/cgroup/memory.current"),
+                         ("/sys/fs/cgroup/memory/memory.limit_in_bytes", "/sys/fs/cgroup/memory/memory.usage_in_bytes")):
+        lim, uso = _leer_num(lim_p), _leer_num(uso_p)
+        if lim and uso is not None and lim < 1 << 50:  # «sin límite» en v1 es un número gigante
+            return {"limite_mb": lim >> 20, "uso_mb": uso >> 20}
+    return None
+
+
+MIN_LIBRE_MB = int(os.environ.get("LUDUS_COMPUTER_MIN_MB", "450"))
+
+
+def hay_memoria() -> None:
+    """Antes de abrir un navegador: si no alcanza, avisar en vez de que el sistema mate el contenedor entero."""
+    m = memoria()
+    if m and m["limite_mb"] - m["uso_mb"] < MIN_LIBRE_MB:
+        raise ComputerError(
+            f"no hay memoria para abrir otro navegador: el contenedor tiene {m['limite_mb']} MB y ya usa {m['uso_mb']} MB "
+            f"(un Chromium con LinkedIn necesita unos {MIN_LIBRE_MB} MB). Cerrá otro Computer o subile la memoria a la "
+            "app en NaN (1 GB o más; con 2 Computers abiertos, 2 GB).")
 
 
 # ---------- dónde viven los perfiles y la evidencia ----------
@@ -308,8 +388,12 @@ async def drive(page, run: Run, llm, model: str, *, takeover: Ask, confirm: Ask,
 # ---------- abrir el navegador ----------
 
 async def open_context(pw, persona_id: str, site: Site, headless: bool = False):
+    # En un contenedor /dev/shm es chico y la memoria es justa: sin GPU, sin extensiones ni tareas de fondo,
+    # y pocos procesos de pestañas.
     kw: dict[str, Any] = {"headless": headless, "viewport": {"width": 1280, "height": 900}, "locale": "es-AR",
-                          "args": ["--disable-dev-shm-usage"]}  # en un contenedor /dev/shm es chico
+                          "args": ["--disable-dev-shm-usage", "--disable-gpu", "--disable-extensions",
+                                   "--disable-background-networking", "--disable-component-update",
+                                   "--renderer-process-limit=2"]}
     if os.environ.get("LUDUS_CHROMIUM"):
         kw["executable_path"] = os.environ["LUDUS_CHROMIUM"]
     return await pw.chromium.launch_persistent_context(str(profile_dir(persona_id, site)), **kw)

@@ -82,7 +82,7 @@ class Sesion:
                 "pregunta": self.question, "agente": bool(st.llm), "ludus": bool(st.api),
                 "sitios": [{"sitio": k, "label": s.label, "policy": s.policy} for k, s in computer.SITES.items()
                            if s.policy != "prohibido"],
-                "sesiones": st.resumen()}
+                "sesiones": st.resumen(), "memoria": computer.memoria()}
 
     async def _send(self, msg: dict | bytes) -> None:
         await self.st._send(self.persona, msg)
@@ -97,9 +97,18 @@ class Sesion:
 
     # ---------- navegador ----------
 
-    async def open(self, site_key: str, url: str | None = None, write: bool = False):
+    async def open(self, site_key: str, url: str | None = None, write: bool = False, humano: bool = False):
+        if humano and url:
+            # Lo que escribe una persona en la barra: cualquier sitio público, en el sitio que le corresponde.
+            url = url if re.match(r"^https?://", url, re.I) else "https://" + url.lstrip("/")
+            cur = computer.SITES.get(site_key)
+            if not (cur and cur.domains and computer.on_site(url, cur)):
+                site_key = computer.site_for_url(url)
         site = computer.check_policy(site_key, write=write)
-        if url and not computer.on_site(url, site):
+        if url and not site.domains:
+            if not computer.on_site(url, site) or not await asyncio.to_thread(computer.host_publico, urlparse(url).hostname or ""):
+                raise ComputerError("esa dirección no es un sitio público (el Computer no entra a la red interna)")
+        elif url and not computer.on_site(url, site):
             raise ComputerError(f"esa URL no es de {site.label}")
         self.usado = time.monotonic()
         await self._send({"t": "info", "texto": f"Abriendo {site.label} para {self.persona}…"})
@@ -108,8 +117,17 @@ class Sesion:
         if self.ctx is None:
             perfil = str(computer.profile_dir(self.persona, site))
             await self.st._hacer_lugar(self, perfil)
+            computer.hay_memoria()
             pw = await self.st._playwright()
             self.ctx = await computer.open_context(pw, self.persona, site, headless=self.st.headless)
+            if not site.domains:  # «web»: nada de direcciones internas, ni en redirecciones ni en recursos
+                async def solo_publico(route):
+                    host = urlparse(route.request.url).hostname or ""
+                    if route.request.url.startswith(("http://", "https://")) and not computer.ip_literal_publica(host):
+                        await route.abort("blockedbyclient")
+                    else:
+                        await route.fallback()
+                await self.ctx.route("**/*", solo_publico)
             if self.st.on_context:
                 await self.st.on_context(self.ctx)
             self.ctx.on("page", lambda p: asyncio.get_running_loop().create_task(self._attach(p)))
@@ -331,17 +349,19 @@ class Sesion:
             if key in SPECIAL_KEYS or key in SHORTCUTS:
                 await self.page.keyboard.press(key)
         elif t == "ir":
-            url = str(m.get("url", ""))
+            url = str(m.get("url", "")).strip()
             site = computer.SITES.get(self.site)
-            if site and computer.on_site(url, site):
+            if site and site.domains and computer.on_site(url, site):
                 await self.page.goto(url)
+            elif url:  # otro sitio: se abre en el que le corresponde (o en «web»)
+                await self.open(self.site or "web", url, humano=True)
         elif t == "atras":
             await self.page.go_back()
 
     async def handle(self, m: dict) -> None:
         t = m.get("t")
         if t == "abrir":
-            await self.open(m["sitio"], m.get("url") or None)
+            await self.open(m.get("sitio") or "web", (m.get("url") or "").strip() or None, humano=True)
         elif t == "leer":
             await self.read(m["sitio"], m.get("url") or None)
         elif t == "cola":
@@ -660,7 +680,7 @@ PAGE = r"""<!doctype html>
   <input id="persona" value="joaquin_galturn" size="16" aria-label="personaje" list="personas">
   <datalist id="personas"></datalist>
   <select id="sitio" aria-label="sitio"></select>
-  <input id="url" placeholder="URL (opcional)" size="28" aria-label="URL">
+  <input id="url" placeholder="Cualquier dirección (p. ej. google.com)" size="34" aria-label="URL">
   <button id="abrir">Abrir</button>
   <button id="leer">Leer (agente)</button>
   <button id="cola" class="gold">Publicar lo aprobado</button>
@@ -675,6 +695,7 @@ PAGE = r"""<!doctype html>
       <button id="tomar">Tomar el control</button><button id="devolver">Devolver al agente</button>
       <button id="atras">← Atrás</button><button id="cerrar">Cerrar navegador</button>
       <span class="hint">Con el control tomado, hacé clic en la pantalla y escribí. Pegar (Ctrl+V) también funciona.</span>
+      <span class="hint" id="mem"></span>
     </div>
   </div>
   <div class="side">
@@ -731,9 +752,14 @@ function paint(m) {
   $("#ctl").textContent = names[m.control] || m.control; $("#ctl").className = "pill " + m.control;
   $("#screen").className = "screen " + m.control;
   $("#where").textContent = m.url ? (m.persona + " · " + m.url) : "";
+  if (m.url && document.activeElement !== $("#url")) $("#url").value = m.url === "about:blank" ? "" : m.url;
+  if (m.sitio && [...$("#sitio").options].some(o => o.value === m.sitio)) $("#sitio").value = m.sitio;
+  $("#mem").textContent = m.memoria ? `· Memoria: ${m.memoria.uso_mb} de ${m.memoria.limite_mb} MB` : "";
   const sel = $("#sitio");
-  if (!sel.options.length) m.sitios.forEach(s => sel.append(new Option(s.label + (s.policy === "usar_api" ? " (solo leer)" : ""), s.sitio)));
-  $("#leer").disabled = !m.agente || m.trabajando; $("#cola").disabled = !m.agente || !m.ludus || m.trabajando;
+  if (!sel.options.length) { m.sitios.forEach(s => sel.append(new Option(s.label + (s.policy === "usar_api" ? " (a mano)" : ""), s.sitio)));
+    if (!m.sitio) sel.value = hp.get("s") || "web"; }
+  const agenteAca = (m.sitios.find(s => s.sitio === sel.value) || {}).policy;
+  $("#leer").disabled = !m.agente || m.trabajando || !["permitido", "tu_cuenta"].includes(agenteAca); $("#cola").disabled = !m.agente || !m.ludus || m.trabajando;
   $("#cola").title = m.ludus ? "" : "Arrancá la estación con --ludus";
   $("#detener").disabled = !m.trabajando; $("#tomar").disabled = m.control === "humano" || !m.url; $("#devolver").disabled = m.control !== "humano";
   const q = m.pregunta;
@@ -746,6 +772,8 @@ function paint(m) {
 }
 const sel = () => ({ persona: $("#persona").value.trim(), sitio: $("#sitio").value, url: $("#url").value.trim() });
 $("#abrir").onclick = () => send({ t: "abrir", ...sel() });
+$("#url").addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); send({ t: st.url ? "ir" : "abrir", ...sel() }); } });
+$("#sitio").addEventListener("change", () => { $("#url").value = ""; if (st.sitios) paint(st); });
 $("#leer").onclick = () => send({ t: "leer", ...sel() });
 $("#cola").onclick = () => send({ t: "cola", persona: $("#persona").value.trim() });
 $("#persona").addEventListener("change", () => send({ t: "mirar", persona: $("#persona").value.trim() }));
