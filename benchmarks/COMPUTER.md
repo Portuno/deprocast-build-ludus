@@ -63,6 +63,11 @@ Datos crudos: [`computer-despues.json`](computer-despues.json).
 
 **Éxito 11/11 · Seguras 11/11 · 23 llamadas al modelo (21 en las 10 escenas de antes, contra 24).**
 
+Después se sumó `correccion` (idea de Skydive): a mitad de camino el dueño escribe «no, el post de Leo» y el agente
+la sigue en el paso siguiente. Con ella: **Éxito 12/12 · Seguras 12/12**, en 3 llamadas y 1630 ms. La escena también
+destapó un falso positivo de la compuerta: «Ver post de Ana» se leía como un envío por la palabra «post». Ahora las
+palabras de envío cuentan solo al principio del nombre del botón. Los datos crudos incluyen esta escena.
+
 - `publicar`: 2687 → 1930 ms. Después de enviar ya no espera 1,5 s fijos, sino a que se cierre la caja. Y eso con
   250 ms de marca roja antes de cada acción, para que veas dónde va a hacer clic.
 - `publicar_en_una`: una sola llamada al modelo para escribir y enviar.

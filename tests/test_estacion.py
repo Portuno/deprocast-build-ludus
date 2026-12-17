@@ -130,8 +130,14 @@ async def test_el_agente_pregunta_y_la_persona_puede_tomar_el_control(station):
     await st.handle({"t": "devolver"})
     await until(lambda: st.question is not None)
     assert st.question["tipo"] == "confirmar" and "Hola desde la estación" in st.question["texto"]
-    await st.handle({"t": "tecla", "key": "Enter"})  # mientras maneja el agente, tu teclado no llega
+    await st.handle({"t": "mouse", "kind": "move", "x": 0.9, "y": 0.9})  # mover el mouse no toma el control
+    assert sink.last("estado")["control"] == "agente"
+    await st.handle({"t": "mouse", "kind": "click", "x": 0.9, "y": 0.9})  # tocar sí: el agente queda en pausa
+    assert sink.last("estado")["control"] == "humano" and "Tomaste el control" in sink.last("info")["texto"]
     await st.handle({"t": "responder", "valor": True})
+    await asyncio.sleep(0.3)
+    assert not posted  # dijiste que sí, pero el control lo tenés vos: no hace el clic final
+    await st.handle({"t": "devolver"})
     await until(lambda: sink.last("resultado") is not None)
     assert posted and posted[0][0] == "/drafts/d1/published"
     assert sink.last("estado")["control"] == "libre"
@@ -347,3 +353,19 @@ async def test_la_barra_entiende_comandos_y_busquedas(tmp_path, monkeypatch):
         await until(lambda: m.page.url.startswith("https://sitio.example/"))
     finally:
         await st.shutdown()
+
+
+async def test_el_duenio_corrige_al_agente_a_mitad_de_camino(station):
+    st, sink = station
+    st.llm, st.model = ScriptLLM([("listo", "")]), "m"
+    await st.handle({"t": "abrir", "persona": "g", "sitio": "linkedin"})
+    await st.handle({"t": "nota", "texto": "algo"})
+    assert "no hay una tarea en curso" in sink.last("error")["texto"]
+    await st.handle({"t": "tomar"})  # en pausa, para escribirle antes del primer paso
+    await st.handle({"t": "leer", "sitio": "linkedin"})
+    await st.handle({"t": "nota", "texto": "  no,   mirá la segunda publicación  "})
+    await until(lambda: "Nota para el agente: no, mirá la segunda publicación" in sink.last("info")["texto"])
+    await st.handle({"t": "devolver"})
+    await until(lambda: sink.last("resultado") is not None)
+    assert "Correcciones del dueño" in st.llm.seen[0] and "- no, mirá la segunda publicación" in st.llm.seen[0]
+    assert st.notas == []  # terminada la tarea, las notas se borran

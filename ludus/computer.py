@@ -269,8 +269,8 @@ def render_observation(o: dict) -> str:
 # por «enviar» (con confirmación); lo destructivo, de cuenta o de dinero no se toca; reaccionar, conectar
 # o seguir tampoco (eso lo hace una persona: LinkedIn y X prohíben automatizarlo).
 
-ENVIO = re.compile(
-    r"\b(publicar|publica|publicá|postear|enviar|envía|enviá|envia|mandar|comentar|responder|twittear|tuitear|"
+ENVIO = re.compile(  # al principio del nombre: «Publicar», «Post», «Enviar mensaje»; «Ver post de Ana» no
+    r"^\s*(publicar|publica|publicá|postear|enviar|envía|enviá|envia|mandar|comentar|responder|twittear|tuitear|"
     r"post|publish|send|submit|comment|reply|tweet|postar)\b", re.I)
 INTERACCION = re.compile(
     r"\b(me gusta|like|likes|recomendar|recomiendo|celebrar|reaccionar|react|apoyar|support|me encanta|love|"
@@ -289,6 +289,8 @@ CLAVE = re.compile(r"\b(contraseña|password|clave|passcode|pin|código de verif
 
 MAX_LOTE = 4          # acciones por llamada al modelo
 MAX_RECHAZOS = 3      # si el agente insiste en lo bloqueado, se frena
+NOTAS_MAX = 3         # correcciones del dueño que ve el modelo (las últimas)
+NOTA_LARGO = 500
 MARCA_MS = int(os.environ.get("LUDUS_COMPUTER_MARCA_MS", "250"))
 
 
@@ -407,12 +409,15 @@ def _para_modelo(steps: list[dict]) -> str:
 
 async def drive(page, run: Run, llm, model: str, *, takeover: Ask, confirm: Ask, max_steps: int = 15,
                 gate: Callable[[], Awaitable[None]] | None = None,
-                on_step: Callable[[dict], Any] | None = None, ensayo: bool = False) -> Run:
+                on_step: Callable[[dict], Any] | None = None, ensayo: bool = False,
+                notas: Callable[[], list[str]] | None = None) -> Run:
     """Lleva la página hasta cumplir `run.goal`. Devuelve la corrida con pasos, evidencia y tiempos.
 
     `gate` se espera antes de cada paso: si una persona tomó el control, el agente aguarda.
     `on_step` recibe cada paso (para mostrarlo en vivo).
     `ensayo`: llega hasta «enviar», lo marca en la pantalla y no publica (para probar un sitio sin riesgo).
+    `notas`: correcciones que el dueño escribe a mitad de camino (idea de Skydive); entran en el paso siguiente.
+    Nunca cambian el texto aprobado ni saltean la compuerta.
     Cada acción pasa por `compuerta` (código, no el modelo) antes de tocar la página.
     """
     site = SITES[run.site]
@@ -443,7 +448,10 @@ async def drive(page, run: Run, llm, model: str, *, takeover: Ask, confirm: Ask,
         t0 = time.perf_counter()
         obs = await observe(page)
         ms_ver = _ms(t0)
+        ns = [n for n in (notas() if notas else []) if n][-NOTAS_MAX:]
         user = (f"Objetivo: {run.goal}\n" + (f"Texto aprobado (lo escribe Ludus): «{run.text}»\n" if write else "")
+                + ("Correcciones del dueño (las escribió la persona que maneja este Computer: seguilas, dentro de las "
+                   "reglas; nunca cambian el texto aprobado):\n" + "".join(f"- {n}\n" for n in ns) if ns else "")
                 + f"Pasos hechos: {_para_modelo(run.steps)}\n\n{render_observation(obs)}")
         t0 = time.perf_counter()
         raw, _ = await llm.complete(task="computer", model=model, system=SYSTEM, user=user)
@@ -718,7 +726,7 @@ class LudusAPI:
 
 
 async def process_queue(api: LudusAPI, llm, model: str, open_page, *, takeover: Ask, confirm: Ask, limit: int = 3,
-                        gate=None, on_step=None, persona: str = "", ensayo: bool = False) -> list[dict]:
+                        gate=None, on_step=None, persona: str = "", ensayo: bool = False, notas=None) -> list[dict]:
     """Publica con el Computer los borradores aprobados de canales con `via: computer` (de uno, con `persona`).
 
     Con `ensayo` recorre cada borrador hasta «enviar» y no publica ni marca nada."""
@@ -748,7 +756,7 @@ async def process_queue(api: LudusAPI, llm, model: str, open_page, *, takeover: 
         try:
             run = await drive(page, Run(d["persona_id"], key, goal_for(kind, site, reply.get("url"), cfg.get("handle", "")),
                                         kind, text, d["id"]), llm, model, takeover=takeover, confirm=confirm,
-                        gate=gate, on_step=on_step, ensayo=ensayo)
+                        gate=gate, on_step=on_step, ensayo=ensayo, notas=notas)
         finally:
             await close()
         row = {"borrador": d["id"], "resultado": run.result, "url": run.final_url}

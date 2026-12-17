@@ -92,6 +92,7 @@ class Sesion:
         self.ctx = self.page = self.cdp = None
         self.site, self.perfil = "", ""
         self.control = "libre"  # libre | agente | humano
+        self.notas: list[str] = []  # correcciones del dueño para la tarea en curso
         self.agent_ok = asyncio.Event()
         self.agent_ok.set()
         self.task: asyncio.Task | None = None
@@ -289,7 +290,19 @@ class Sesion:
         if self.task and not self.task.done():
             raise ComputerError(f"el agente ya está trabajando en el Computer de {self.persona}")
 
+    def nota(self, texto: str) -> None:
+        """Una corrección del dueño para el agente, a mitad de tarea (idea de Skydive). Entra en el paso siguiente."""
+        texto = " ".join(str(texto).split())[:computer.NOTA_LARGO]
+        if not texto:
+            return
+        if not (self.task and not self.task.done()):
+            raise ComputerError("no hay una tarea en curso: la nota es para corregir al agente mientras trabaja")
+        self.notas = (self.notas + [texto])[-computer.NOTAS_MAX:]
+        self._emit({"t": "info", "texto": f"✎ Nota para el agente: {texto}"})
+
     def _start(self, coro) -> None:
+        self.notas = []
+
         async def wrapped():
             if self.control != "humano":  # si lo tenés vos, el agente espera a que lo devuelvas
                 self.control = "agente"
@@ -305,6 +318,7 @@ class Sesion:
                 self._emit({"t": "error", "texto": self.ultimo["error"]})
             finally:
                 self.control = "libre"
+                self.notas = []
                 self.agent_ok.set()
                 self.usado = time.monotonic()
                 await self.broadcast_state()
@@ -324,7 +338,7 @@ class Sesion:
         async def job():
             run = await computer.drive(page, Run(self.persona, site_key, computer.goal_for("leer", site, url), "leer"),
                                        self.llm, self.st.model, takeover=self.ask_takeover, confirm=self.ask_confirm,
-                                       gate=self.gate, on_step=self._step)
+                                       gate=self.gate, on_step=self._step, notas=lambda: self.notas)
             self.ultimo = {"resultado": run.result, "lectura": run.read[:20_000], "url": run.final_url or page.url,
                            "tiempos": run.tiempos}
             self._emit({"t": "resultado", "texto": run.result, "lectura": run.read[:3000], "tiempos": run.tiempos})
@@ -365,7 +379,7 @@ class Sesion:
         async def job():
             res = await computer.process_queue(self.st.api, self.llm, self.st.model, open_page, takeover=self.ask_takeover,
                                                confirm=self.ask_confirm, limit=limit, gate=self.gate, on_step=self._step,
-                                               persona=self.persona, ensayo=ensayo)
+                                               persona=self.persona, ensayo=ensayo, notas=lambda: self.notas)
             self.ultimo = {"resultado": f"cola: {len(res)} borrador(es)", "cola": res}
             self._emit({"t": "resultado", "texto": self.ultimo["resultado"], "cola": res})
         self._start(job())
@@ -382,8 +396,15 @@ class Sesion:
     # ---------- entrada de la persona ----------
 
     async def human_input(self, m: dict) -> None:
-        if self.control == "agente" or not self.page:
-            return  # primero hay que tomar el control
+        if not self.page:
+            return
+        if self.control == "agente":
+            # Tocar es tomar (idea de Skydive): un clic, una tecla o la rueda pausan al agente en `gate()` y llegan.
+            # Mover el mouse no cuenta.
+            if m.get("t") == "mouse" and m.get("kind") == "move":
+                return
+            await self.take()
+            self._emit({"t": "info", "texto": "Tomaste el control: el agente quedó en pausa. «Devolver al agente» lo reanuda."})
         self.usado = time.monotonic()
         vp = self.page.viewport_size or {"width": 1280, "height": 900}
         t = m.get("t")
@@ -450,6 +471,8 @@ class Sesion:
             self.answer(bool(m.get("valor")))
         elif t == "detener":
             await self.stop_task()
+        elif t == "nota":
+            self.nota(m.get("texto", ""))
         elif t == "cerrar":
             await self.stop_task()
             await self.close()
@@ -798,12 +821,15 @@ PAGE = r"""<!doctype html>
     <div class="bar" style="border:none;padding:8px 0">
       <button id="tomar">Tomar el control</button><button id="devolver">Devolver al agente</button>
       <button id="atras">← Atrás</button><button id="cerrar">Cerrar navegador</button>
-      <span class="hint">Con el control tomado, hacé clic en la pantalla y escribí. Pegar (Ctrl+V) también funciona.</span>
+      <span class="hint">Hacé clic en la pantalla y escribí: si el agente está trabajando, tocar lo pausa. Esc dos veces lo detiene. Pegar (Ctrl+V) también funciona.</span>
       <span class="hint" id="mem"></span>
     </div>
   </div>
   <div class="side">
     <div id="q" class="card q" hidden><p id="qtext"></p><button id="si" class="gold"></button> <button id="no"></button></div>
+    <div class="card" id="notaCard" hidden><b>Corregir al agente</b>
+      <input id="nota" maxlength="500" placeholder="p. ej. «no, la segunda publicación»" aria-label="Nota para el agente" style="width:100%;margin:6px 0">
+      <button id="mandarNota">Mandar</button> <span class="hint">La ve en el paso siguiente. No cambia el texto aprobado.</span></div>
     <div class="card"><b>Lo que hace</b><div id="log" class="log"></div></div>
     <div class="card" id="leido" hidden><b>Lo que leyó</b><div id="lectura" class="log" style="white-space:pre-wrap"></div></div>
   </div>
@@ -867,6 +893,7 @@ function paint(m) {
   const agenteAca = (m.sitios.find(s => s.sitio === sel.value) || {}).policy;
   $("#leer").disabled = !m.agente || m.trabajando || !["permitido", "tu_cuenta"].includes(agenteAca); $("#cola").disabled = !m.agente || !m.ludus || m.trabajando;
   $("#cola").title = m.ludus ? "" : "Arrancá la estación con --ludus";
+  $("#notaCard").hidden = !m.trabajando;
   $("#detener").disabled = !m.trabajando; $("#tomar").disabled = m.control === "humano" || !m.url; $("#devolver").disabled = m.control !== "humano";
   const q = m.pregunta;
   $("#q").hidden = !q;
@@ -891,13 +918,22 @@ $("#cerrar").onclick = () => confirm("¿Cerrar el navegador? La sesión queda gu
 $("#si").onclick = () => send({ t: "responder", valor: true });
 $("#no").onclick = () => send({ t: "responder", valor: false });
 const pos = e => { const r = $("#img").getBoundingClientRect(); return { x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height }; };
-const mine = () => st.control !== "agente";
+// Tocar la pantalla mientras trabaja el agente lo pausa (lo decide la estación); mover el mouse no.
+const mine = () => true;
+const mandarNota = () => { const t = $("#nota").value.trim(); if (t) { send({ t: "nota", texto: t }); $("#nota").value = ""; } };
+$("#mandarNota").onclick = mandarNota;
+$("#nota").addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); mandarNota(); } });
+let escAt = 0;
 $("#img").addEventListener("click", e => { if (!mine()) return; $("#screen").focus(); send({ t: "mouse", kind: "click", clicks: e.detail > 1 ? 2 : 1, ...pos(e) }); });
 $("#img").addEventListener("contextmenu", e => { e.preventDefault(); if (mine()) send({ t: "mouse", kind: "click", button: "right", ...pos(e) }); });
-$("#img").addEventListener("mousemove", e => { if (!mine() || Date.now() - moveAt < 60) return; moveAt = Date.now(); send({ t: "mouse", kind: "move", ...pos(e) }); });
+$("#img").addEventListener("mousemove", e => { if (st.control === "agente" || Date.now() - moveAt < 60) return; moveAt = Date.now(); send({ t: "mouse", kind: "move", ...pos(e) }); });
 $("#img").addEventListener("wheel", e => { if (!mine()) return; e.preventDefault(); send({ t: "mouse", kind: "wheel", dx: e.deltaX, dy: e.deltaY, ...pos(e) }); }, { passive: false });
 $("#screen").addEventListener("keydown", e => {
   if (!mine()) return;
+  if (e.key === "Escape" && st.trabajando) {  // Esc dos veces: detener al agente
+    if (Date.now() - escAt < 800) { send({ t: "detener" }); escAt = 0; e.preventDefault(); return; }
+    escAt = Date.now();
+  }
   const mod = (e.ctrlKey ? "Control+" : "") + (e.metaKey ? "Meta+" : "") + (e.shiftKey && e.key.length > 1 ? "Shift+" : "");
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "v") return;  // lo maneja «paste»
   if (e.key.length === 1 && !e.ctrlKey && !e.metaKey) { send({ t: "texto", text: e.key }); e.preventDefault(); return; }

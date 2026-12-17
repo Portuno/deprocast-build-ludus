@@ -203,6 +203,11 @@ publicás lo aprobado por el Computer y le contestás antes de cada envío.
   mientras te pregunta «¿Publico?».
 - **Ensayo:** tildá «ensayo» al lado de «Publicar lo aprobado». Recorre cada borrador hasta el botón de enviar, lo
   marca y no publica. Sirve para probar un sitio nuevo sin riesgo (también `python -m ludus.computer cola --ensayo`).
+- **Tocar es tomar:** si el agente está trabajando y hacés clic, escribís o usás la rueda en su pantalla, queda en pausa
+  y manejás vos (mover el mouse no cuenta). «Devolver al agente» lo reanuda. Esc dos veces lo detiene.
+- **Corregirlo a mitad de camino:** mientras trabaja aparece «Corregir al agente». Escribí, por ejemplo, «no, la
+  segunda publicación», y lo ve en el paso siguiente. No cambia el texto aprobado ni le permite lo que la compuerta
+  bloquea.
 - **Más rápido:** el modelo puede mandar varias acciones juntas (escribir y enviar en una llamada). Cada paso muestra
   cuánto tardó el modelo, y al final cuántas llamadas hizo.
 

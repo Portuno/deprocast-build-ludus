@@ -14,7 +14,9 @@ def _el(name, **kw):
     ("Comentar", True, False, ("click", None)),                   # abrir el cuadro de comentario
     ("Publicar", True, True, ("enviar", None)),                   # después de escribir: pasa por confirmación
     ("Post", True, True, ("enviar", None)),
+    ("Enviar mensaje", True, True, ("enviar", None)),
     ("Seguir leyendo", False, False, ("click", None)),
+    ("Ver post de Ana", False, False, ("click", None)),          # «post» como sustantivo no es un envío
     ("Ver perfil de Ana", False, False, ("click", None)),
 ])
 def test_compuerta_deja_lo_comun(name, write, typed, esperado):

@@ -42,7 +42,8 @@ Si la red exige etiqueta de automatizada, ponele `etiqueta_obligatoria`: sin `et
 - Un Computer por personaje (`estacion.Sesion`): su perfil, su pantalla y su control. Un perfil no se abre en dos sesiones a la vez (LinkedIn usa el del operador) y hay tope de navegadores abiertos (`LUDUS_COMPUTER_MAX`).
 - `computer_leer` (Bot → `POST /leer` de la estación, con el token): solo sitios en `RUNNABLE`, solo lectura, objetivo fijo de Ludus (nunca texto del Bot en el objetivo), pregunta por defecto y el resultado entra con `_dato()`.
 - La estación (`ludus/estacion.py`) exige token y mismo origen en el WebSocket, y `frame-ancestors` restringido.
-  Mientras maneja el agente, la entrada humana se ignora. «Tomar» pausa al agente en `gate()`.
+  «Tomar» pausa al agente en `gate()`. Mientras maneja el agente, tocar la pantalla (clic, tecla, rueda; mover el mouse no) también toma el control (idea de Skydive).
+  Notas del dueño (`Sesion.nota`, mensaje `nota` del WebSocket): solo con una tarea en curso, las últimas `NOTAS_MAX`, entran en el paso siguiente de `drive` y se borran al terminar. Nunca cambian el texto aprobado ni saltean la compuerta. Solo las escribe quien tiene el token de la estación: nunca un Bot ni la página.
   Fuera de 127.0.0.1 exige `LUDUS_COMPUTER_TOKEN` fijo (24+), que nunca se imprime. El despliegue vive en `deploy/estacion/`.
   La versión de Playwright de los dos `Dockerfile` (raíz y `deploy/estacion/`) tiene que coincidir con la de su imagen base.
 - «web» (`SITES["web"]`): una persona navega a mano cualquier sitio público (la barra de URL elige el sitio que corresponde). El agente nunca actúa ahí (no está en `RUNNABLE`). Nada de red interna: `host_publico` al abrir y una ruta que corta IPs privadas en cada pedido.
