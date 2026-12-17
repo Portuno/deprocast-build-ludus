@@ -12,7 +12,30 @@ Lo que cambia:
 - **Instagram con imágenes generadas** necesita una dirección pública (`LUDUS_PUBLIC_URL`) para que Meta las baje.
   En tu compu no hay, así que esas publicaciones no salen. El resto de las redes sí.
 
+## Con Claude
+
+Si usás Claude Code en tu compu, clonás el repo y le pedís la mudanza:
+
+```bash
+git clone https://github.com/Portuno/deprocast-build-ludus ~/ludus
+```
+
+```bash
+cd ~/ludus && claude
+```
+
+Después le escribís «Hacé la mudanza de Ludus a esta compu» (o `/mudanza-local`). Sigue
+[`.claude/skills/mudanza-local`](../../.claude/skills/mudanza-local/SKILL.md):
+
+- Instala y revisa la compu él.
+- Lo que pide `sudo`, tu token o los valores de las variables lo corrés vos en tu terminal: los secretos nunca pasan
+  por el chat.
+- Primero hace una copia de prueba sin apagar NaN. Apaga NaN solo cuando le digas que la copia anduvo.
+
 ## 1. Instalar (una vez)
+
+Todo de una vez, sin sudo: `sh deploy/local/instalar.sh` (desde el repo clonado). Si al final pide un comando con
+`sudo`, corrélo. O a mano:
 
 Con Python 3.11 o más nuevo (Ubuntu 24.04, Debian 12, Fedora 39 y posteriores ya lo traen):
 

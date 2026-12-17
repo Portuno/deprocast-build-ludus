@@ -3,7 +3,7 @@
     python -m ludus.local traer --desde https://tu-ludus.apps.nan.builders   # mudanza: trae todo y apaga la nube
     python -m ludus.local arrancar                                            # prende Ludus y abre el panel
     python -m ludus.local escritorio                                          # ícono en el menú + arranque solo
-    python -m ludus.local estado | abrir | actualizar | quitar
+    python -m ludus.local revisar | estado | abrir | actualizar | quitar
 
 Dónde queda cada cosa:
 - Datos (base, carpetas de los Bots, perfiles del Computer): ~/.local/share/ludus (o $LUDUS_HOME).
@@ -327,6 +327,70 @@ def _cmd_estado(a) -> None:
     print(f"Panel:     http://127.0.0.1:{a.puerto}/ · " + ("prendido" if salud(a.puerto) else "apagado"))
 
 
+def revisar(puerto: int = PUERTO, desde: str = "", probar_chromium: bool = True) -> list[tuple[bool, str, str]]:
+    """Qué tiene y qué le falta a esta compu para correr Ludus: (ok, qué, cómo arreglarlo)."""
+    out: list[tuple[bool, str, str]] = []
+
+    def check(ok: bool, que: str, arreglo: str = "") -> None:
+        out.append((bool(ok), que, "" if ok else arreglo))
+
+    v = sys.version_info
+    check(v >= (3, 11), f"Python {v.major}.{v.minor}", "hace falta Python 3.11 o más nuevo")
+    try:
+        import playwright  # noqa: F401
+        tiene_pw = True
+    except ImportError:
+        tiene_pw = False
+    check(tiene_pw, "Playwright instalado", 'pip install "ludus[computer] @ …" (deploy/local/instalar.sh)')
+    if tiene_pw and probar_chromium:
+        error = ""
+        try:
+            from playwright.sync_api import sync_playwright
+            with sync_playwright() as pw:
+                pw.chromium.launch().close()
+        except Exception as e:
+            error = str(e).splitlines()[0][:160] if str(e) else type(e).__name__
+        falta_bajar = "Executable doesn't exist" in error
+        check(not error, "Chromium del Computer arranca",
+              "playwright install chromium" if falta_bajar
+              else f"faltan librerías del sistema: sudo {Path(sys.executable).parent / 'playwright'} install-deps chromium ({error})")
+    check(bool(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")), "Pantalla (para ver el navegador del Computer)",
+          "sin pantalla el Computer funciona igual, pero sin ventana (lo ves en el panel)")
+    estado_sd = subprocess.run(["systemctl", "--user", "is-system-running"], capture_output=True, text=True,
+                               check=False).stdout.strip() if shutil.which("systemctl") else ""
+    check(estado_sd in ("running", "degraded", "starting", "initializing"),
+          "systemd de usuario (para que arranque solo)", "usá `escritorio --sin-servicio`: se prende al abrirlo del menú")
+    check(_chromium() is not None, "Un Chromium para la ventana del panel", "se abre en tu navegador de siempre")
+    corriendo = salud(puerto)
+    if not corriendo:
+        import socket
+        with socket.socket() as so:
+            libre = so.connect_ex(("127.0.0.1", puerto)) != 0
+        check(libre, f"Puerto {puerto} libre", f"otro programa usa el {puerto}: usá --puerto con otro número")
+    check(True, f"Ludus en esta compu: {'prendido' if corriendo else 'apagado'}")
+    check((datos() / "ludus.db").exists(), f"Base en {datos()}", "todavía no hiciste la mudanza: `python -m ludus.local traer --desde …`")
+    faltan = pendientes_en(entorno_path())
+    tiene_token = bool(leer_entorno(entorno_path()).get("LUDUS_ADMIN_TOKEN") or os.environ.get("LUDUS_ADMIN_TOKEN"))
+    check(tiene_token, f"Token del dueño en {entorno_path()}", "lo deja `traer`, o ponelo vos: LUDUS_ADMIN_TOKEN=…")
+    check(not faltan, "Variables copiadas de NaN", f"completá en {entorno_path()}: {', '.join(faltan)}")
+    if desde:
+        try:
+            r = httpx.get(desde.rstrip("/") + "/health", timeout=10)
+            check(r.status_code == 200, f"Ludus de origen responde ({desde})", f"contestó {r.status_code}")
+        except httpx.HTTPError as e:
+            check(False, f"Ludus de origen responde ({desde})", f"sin conexión: {type(e).__name__}")
+    return out
+
+
+def _cmd_revisar(a) -> None:
+    filas = revisar(a.puerto, a.desde)
+    for ok, que, arreglo in filas:
+        print(("✓ " if ok else "✗ ") + que + (f"\n    → {arreglo}" if arreglo else ""))
+    criticos = ("Python", "Playwright", "Chromium del Computer", "Puerto", "Ludus de origen")
+    if any(not ok and que.startswith(criticos) for ok, que, _ in filas):
+        raise SystemExit(1)
+
+
 def _cmd_actualizar(a) -> None:
     r = subprocess.run([sys.executable, "-m", "pip", "install", "--upgrade", f"ludus[computer] @ {ZIP_MAIN}"], check=False)
     if r.returncode:
@@ -352,11 +416,13 @@ def main(argv: list[str] | None = None) -> None:
     sub.add_parser("quitar", help="sacar el acceso del menú y el arranque (los datos quedan)")
     sub.add_parser("estado", help="dónde están los datos y si está prendido")
     sub.add_parser("actualizar", help="bajar la última versión de Ludus")
+    p = sub.add_parser("revisar", help="qué tiene y qué le falta a esta compu")
+    p.add_argument("--desde", default="", help="también probar que el Ludus de origen responda")
     for sp in sub.choices.values():
         sp.add_argument("--puerto", type=int, default=PUERTO)
     a = ap.parse_args(argv)
     {"arrancar": _cmd_arrancar, "traer": _cmd_traer, "abrir": _cmd_abrir, "escritorio": _cmd_escritorio,
-     "quitar": _cmd_quitar, "estado": _cmd_estado, "actualizar": _cmd_actualizar}[a.cmd](a)
+     "quitar": _cmd_quitar, "estado": _cmd_estado, "actualizar": _cmd_actualizar, "revisar": _cmd_revisar}[a.cmd](a)
 
 
 if __name__ == "__main__":

@@ -154,3 +154,15 @@ def test_archivos_de_escritorio(tmp_path, monkeypatch):
     assert (tmp_path / "share" / "icons/hicolor/scalable/apps/ludus.svg") in a
     with pytest.raises(SystemExit):
         local.main(["nada"])
+
+
+def test_revisar_dice_que_falta_sin_mostrar_valores(tmp_path, monkeypatch):
+    monkeypatch.setenv("LUDUS_HOME", str(tmp_path / "datos"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "cfg"))
+    monkeypatch.delenv("LUDUS_ADMIN_TOKEN", raising=False)
+    local.escribir_entorno(local.entorno_path(), {"LUDUS_ADMIN_TOKEN": TOKEN}, ["LUDUS_LLM_API_KEY"])
+    filas = local.revisar(puerto=8799, probar_chromium=False)
+    por = {que.split(" en ")[0].split(" (")[0]: (ok, arreglo) for ok, que, arreglo in filas}
+    assert por["Token del dueño"][0] and not por["Base"][0]
+    assert not por["Variables copiadas de NaN"][0] and "LUDUS_LLM_API_KEY" in por["Variables copiadas de NaN"][1]
+    assert TOKEN not in repr(filas)
