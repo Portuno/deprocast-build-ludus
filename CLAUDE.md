@@ -1,5 +1,28 @@
 # Ludus: reglas para quien trabaje en este repo
 
+## Cómo trabajamos (leé esto primero)
+
+- El dueño es Lautaro (GitHub: Portuno). Hablale en español rioplatense, con voseo: claro, corto, sin jerga.
+- **`main` es producción:** el Ludus de NaN Builders (https://deprocast-build-ludus-lautarosky-lautaro.apps.nan.builders)
+  se actualiza solo desde `main` en unos 5 minutos.
+  - Podés commitear y pushear a `main` directo, siempre con los tests en verde (`.venv/bin/pytest -q`).
+  - Después del push, confirmá que `/health` muestre el commit nuevo.
+  - Si se muda a la compu del dueño, producción pasa a ser `python -m ludus.local`: actualizar es
+    `python -m ludus.local actualizar`.
+- Commits a nombre de `Portuno <67520107+Portuno@users.noreply.github.com>`. En el mensaje, nunca el nombre de un modelo.
+- El repo `Portuno/deprocastweb` (Deprocast): ahí se trabaja en una rama y se pregunta antes de mergear.
+- **Secretos:** nunca en el chat, en el repo ni en la ficha de un personaje.
+  - Van en variables de entorno o en las llaves cifradas del panel.
+  - Si el dueño pega uno en el chat, no lo uses ni lo repitas: pedile que lo cambie.
+  - No le pidas el token de dueño: lo que lo necesita, lo corre él en su terminal.
+- **En LinkedIn y en el Computer:** nada de evadir captchas o detección, ni de automatizar «Me gusta» o «Conectar».
+  El Computer sugiere y una persona hace el clic.
+- **Qué sigue:**
+  - mudar Ludus a la compu Linux del dueño (skill `mudanza-local`, `deploy/local/README.md`);
+  - después, probar ahí el Computer con LinkedIn real (radar, ensayo, tocar para pausar, notas);
+  - más adelante, un agente de escritorio estilo freefall.
+  - Telegram no, por ahora.
+
 ## El MCP va siempre al día con la API
 
 `ludus/mcp.py` expone Ludus a otros agentes. Si tocas la API, tocas el MCP en el mismo cambio:
