@@ -47,6 +47,7 @@ Si la red exige etiqueta de automatizada, ponele `etiqueta_obligatoria`: sin `et
   La versión de Playwright de los dos `Dockerfile` (raíz y `deploy/estacion/`) tiene que coincidir con la de su imagen base.
 - «web» (`SITES["web"]`): una persona navega a mano cualquier sitio público (la barra de URL elige el sitio que corresponde). El agente nunca actúa ahí (no está en `RUNNABLE`). Nada de red interna: `host_publico` al abrir y una ruta que corta IPs privadas en cada pedido.
 - Antes de abrir un navegador, `computer.hay_memoria()`: si el contenedor no tiene `LUDUS_COMPUTER_MIN_MB` libres, avisa en vez de que el sistema lo mate.
+- Radar de LinkedIn (`ludus/radar.py`, `computer.radar`): lee y sugiere, nunca hace clic (ni «Me gusta», ni «Conectar», ni comentar: LinkedIn lo prohíbe). Las URLs salen de la página (`limpiar_radar`) y el Bot elige por número. Topes en `radar.TOPE_DIA` y `LECTURAS_DIA`; un Bot llamado por otro no lo usa.
 - Adentro de Ludus (`estacion.integrable()`): montada en `/estacion` con `token_integrado()` (derivado del token del dueño, nunca impreso). El panel lo pide a `GET /computer/acceso`, que no va por MCP (`mcp.SIN_MCP`). `nube.py` no reinicia mientras un Computer está ocupado.
 
 ## Memoria (`ludus/memoria.py`)
@@ -74,6 +75,8 @@ Si la red exige etiqueta de automatizada, ponele `etiqueta_obligatoria`: sin `et
 - El panel corre un solo proceso (`--workers 1`): la cola vive en memoria. El `Dockerfile` de la raíz sirve para NaN Builders y para `deploy/servidor/`: respeta `PORT` y guarda todo en `/data` (`deploy/servidor/arranque.sh`). En la nube se actualiza solo desde `main` (`ludus/nube.py`): lo que se mergea a `main` llega a producción en minutos, así que `main` tiene que pasar los tests. El `Dockerfile` y `arranque.sh` solo cambian con un redeploy.
 
 ## Personajes
+
+- `Persona.propia`: la cuenta real del dueño. Nunca pasa de SUPERVISED (`governance.effective_mode`) y el Bot no se presenta como personaje.
 
 - La ficha permanente vive en `tenants/*.json`. Si cambias `tenants/galturn.example.json`, ejecuta `python scripts/regenerar_seed.py`.
 - Cada dato de trasfondo lleva su origen en `sources`. No se inventa lore: lo que propone una IA se marca como propuesta.

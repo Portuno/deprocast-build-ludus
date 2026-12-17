@@ -35,7 +35,7 @@ from zoneinfo import ZoneInfo
 
 import httpx
 
-from . import archivos, computer, connections, cuentas, memoria, permisos, pipeline, rodaje, rutinas, shell, vault
+from . import archivos, computer, connections, cuentas, memoria, permisos, pipeline, radar, rodaje, rutinas, shell, vault
 from .config import Settings
 from .db import Store
 from .llm import BudgetedLLM
@@ -76,6 +76,7 @@ CREATE INDEX IF NOT EXISTS bot_llamadas_p ON bot_llamadas(persona_id, dia);
 # Roles de un mensaje del chat
 USER, BOT, TOOL, PEER, SYSTEM, CARD, ROUTINE = "user", "bot", "herramienta", "peer", "sistema", "opciones", "rutina"
 PERMIT, RESUME = "permiso", "reanudar"  # la tarjeta que pide permiso, y la respuesta del dueño que retoma el trabajo
+RADAR = "radar"  # la tarjeta de sugerencias de LinkedIn: el clic lo hace el dueño
 DECISIONES = ("una_vez", "siempre", "negar")
 MAX_ARGS_PERMISO = 200_000
 # Estados de un pedido del dueño
@@ -276,9 +277,24 @@ TOOLS = [
         {"sitio": {"type": "string", "enum": sorted(k for k, x in computer.SITES.items() if x.policy in computer.RUNNABLE)},
          "url": {"type": "string", "description": "Una página de ese sitio; vacío = su inicio"},
          "para_que": {"type": "string", "description": "En una frase, para tu dueño"}}, ["sitio"]),
+    _fn("radar_linkedin", "Mira en TU Computer el feed de LinkedIn de tu dueño («posteos») o sus sugerencias de "
+        "contactos («personas») y te devuelve candidatos numerados. Solo lee: nunca das «Me gusta», ni conectás, ni "
+        "comentás (LinkedIn lo prohíbe y es la cuenta real de tu dueño). Después elegí los mejores con mostrar_radar. "
+        "Pide permiso: explicá para qué en «para_que».",
+        {"que": {"type": "string", "enum": ["posteos", "personas"]},
+         "para_que": {"type": "string", "description": "En una frase, para tu dueño"}}, ["que"]),
+    _fn("mostrar_radar", "Le muestra a tu dueño una tarjeta con los candidatos que elegiste de tu última lectura del "
+        "radar (por número), con el porqué y una sugerencia: para un posteo, un comentario que aporte algo propio (o "
+        "vacío si alcanza con un «Me gusta»); para una persona, una nota de invitación corta y personal. Tu dueño abre "
+        "cada uno en tu Computer y hace el clic él. Pocos y buenos: hay tope por día.",
+        {"elegidos": {"type": "array", "maxItems": 5, "items": {"type": "object", "properties": {
+            "n": {"type": "integer", "description": "El número del candidato en tu última lectura"},
+            "por_que": {"type": "string"}, "sugerencia": {"type": "string"}}, "required": ["n", "por_que"]}},
+         "nota": {"type": "string", "description": "Una línea para tu dueño, opcional"}}, ["elegidos"]),
 ]
 TOOL_NAMES = {t["function"]["name"] for t in TOOLS}
-SIN_COMPUTER = [t for t in TOOLS if t["function"]["name"] != "computer_leer"]
+CON_COMPUTER = {"computer_leer", "radar_linkedin", "mostrar_radar"}
+SIN_COMPUTER = [t for t in TOOLS if t["function"]["name"] not in CON_COMPUTER]
 
 
 class Card(Exception):
@@ -307,7 +323,9 @@ class Bots:
         self.locks: dict[str, asyncio.Lock] = {}
         self.cancel: set[str] = set()
         self.status: dict[str, str] = {}
+        self.radar_ultimo: dict[str, dict] = {}  # persona → su última lectura del radar (candidatos numerados)
         store.conn.executescript(SCHEMA)
+        radar.install(store)
         store.conn.executescript(rutinas.SCHEMA)
         self.reglas = permisos.Reglas(store)
         self.files_root = archivos.base_dir(s.db_path)
@@ -486,7 +504,7 @@ class Bots:
         while lock and lock.locked():  # otro ya atendía la cola: esperar a que llegue a este
             await asyncio.sleep(0.2)
         after = self.messages(pid, after=m["id"])
-        replies = [x for x in after if x["rol"] in (BOT, CARD, SYSTEM, PERMIT)]
+        replies = [x for x in after if x["rol"] in (BOT, CARD, SYSTEM, PERMIT, RADAR)]
         return {"mensaje": m, "respuestas": replies}
 
     # ---------- un turno ----------
@@ -528,8 +546,11 @@ class Bots:
         prim = self.primary()
         lines = [
             f"Sos {p.name}{', ' + p.epithet if p.epithet else ''}. {p.summary}".strip(),
-            "Sos uno de los Bots de Ludus: personajes de ficción operados con IA que trabajan para su dueño, la persona "
-            "que te escribe en este chat. Si te preguntan qué sos, lo decís.",
+            ("Sos el Bot de la cuenta propia de tu dueño, la persona que te escribe en este chat: no sos un personaje "
+             "de ficción. Lo que prepares para sus redes sale con su nombre, así que es un borrador que él aprueba uno por "
+             "uno. Si te preguntan qué sos, decís que sos un asistente con IA de Ludus." if p.propia else
+             "Sos uno de los Bots de Ludus: personajes de ficción operados con IA que trabajan para su dueño, la persona "
+             "que te escribe en este chat. Si te preguntan qué sos, lo decís."),
             f"Tu trabajo: {p.bot.trabajo or 'ayudar a tu dueño con lo que te pida, con tu mirada y tu voz.'}",
         ]
         if p.voice:
@@ -552,6 +573,8 @@ class Bots:
             "- Si algo conviene hacerlo solo y con horario, proponé una rutina (programar_rutina): tu dueño la activa.",
             "- Algunas herramientas le piden permiso a tu dueño (una tarjeta). Si te lo niega o una regla lo bloquea, "
             "no lo intentes por otro camino.",
+            "- En LinkedIn nunca das «Me gusta», ni conectás, ni comentás vos: con radar_linkedin leés y con "
+            "mostrar_radar sugerís; el clic lo hace tu dueño. Elegí por lo que aporta a su trabajo, no por volumen.",
             "- Cada red tiene su rodaje (ver_ludus): en una cuenta nueva, primero presentarse y conversar, después "
             "difundir. Respetá los topes del día y las tareas de la fase. Nunca sigas en masa, pidas interacción ni "
             "repitas textos. Lo que dependa de tu dueño (bio, etiqueta de automatizada, credencial), pedíselo.",
@@ -577,9 +600,9 @@ class Bots:
 
     def _history(self, pid: str, upto: int) -> list[dict]:
         rows = self.store.conn.execute(
-            "SELECT * FROM (SELECT * FROM bot_mensajes WHERE persona_id=? AND id<=? AND rol IN (?,?,?,?,?,?,?) "
+            "SELECT * FROM (SELECT * FROM bot_mensajes WHERE persona_id=? AND id<=? AND rol IN (?,?,?,?,?,?,?,?) "
             "AND estado NOT IN (?,?) ORDER BY id DESC LIMIT ?) ORDER BY id",
-            (pid, upto, USER, BOT, PEER, CARD, ROUTINE, PERMIT, RESUME, CANCELLED, QUEUED, HISTORIA)).fetchall()
+            (pid, upto, USER, BOT, PEER, CARD, ROUTINE, PERMIT, RESUME, RADAR, CANCELLED, QUEUED, HISTORIA)).fetchall()
         out: list[dict] = []
         for r in rows:
             m = self._msg(r)
@@ -599,6 +622,10 @@ class Bots:
                 out.append({"role": "assistant", "content": f"[Le pedí permiso a mi dueño] {m['texto']}"})
             elif m["rol"] == RESUME:
                 out.append({"role": "user", "content": _reanudar_texto(m)})
+            elif m["rol"] == RADAR:
+                its = (m["datos"] or {}).get("items", [])
+                out.append({"role": "assistant", "content": f"[Le mostré a mi dueño {len(its)} sugerencias del radar] "
+                            + "; ".join(f"{i.get('quien') or i.get('url')}: {i.get('por_que', '')}" for i in its)[:1500]})
         # el último pedido en cola recién pasó a trabajando: tiene que estar
         if not any(o["role"] == "user" for o in out[-1:]):
             row = self.store.conn.execute("SELECT * FROM bot_mensajes WHERE id=?", (upto,)).fetchone()
@@ -621,7 +648,7 @@ class Bots:
                 return CANCELLED
             self._guard(p)
             t0 = time.monotonic()
-            resp = await self.chat(model, convo, TOOLS if self.con_computer() else SIN_COMPUTER)
+            resp = await self.chat(model, convo, self.herramientas())
             self._record(p.id, model, resp.get("usage") or {}, int((time.monotonic() - t0) * 1000))
             m = ((resp.get("choices") or [{}])[0]).get("message") or {}
             calls = m.get("tool_calls") or []
@@ -862,6 +889,84 @@ class Bots:
 
     def con_computer(self) -> bool:
         return bool((self.station and self.station.llm) or self.computer())
+
+    def herramientas(self) -> list[dict]:
+        if self.con_computer():
+            return TOOLS
+        if self.station:  # sin LLM en la estación: el radar igual anda (no lo usa), computer_leer no
+            return [t for t in TOOLS if t["function"]["name"] != "computer_leer"]
+        return SIN_COMPUTER
+
+    async def _t_radar_linkedin(self, p: Persona, a: dict, depth: int) -> str:
+        if depth:
+            return "el radar lo usa solo el Bot al que se lo pide su dueño"
+        que = str(a.get("que", ""))
+        if que not in radar.TIPOS:
+            return "que: «posteos» o «personas»"
+        if radar.lecturas_hoy(self.store, p.id) >= radar.LECTURAS_DIA:
+            return f"ya miraste LinkedIn {radar.LECTURAS_DIA} veces hoy: seguí mañana"
+        if not radar.quedan_hoy(self.store, p.id, que):
+            return f"ya sugeriste {radar.TOPE_DIA[que]} {que} hoy: es el tope del día, seguí mañana"
+        espera = max(30.0, min(180.0, self.minutos * 60 * 0.5))
+        if self.station:
+            try:
+                d = await self.station.radar(p.id, que, espera, pedido_por=f"el Bot de {p.name}")
+            except computer.ComputerError as e:
+                d = {"error": str(e)}
+        else:
+            conf = self.computer()
+            if not conf:
+                return "no tenés Computer: este Ludus no lo trae y no hay una estación aparte"
+            try:
+                async with httpx.AsyncClient(timeout=espera + 30, transport=self.web) as c:
+                    r = await c.post(conf[0] + "/radar", headers={"Authorization": f"Bearer {conf[1]}"},
+                                     json={"persona": p.id, "que": que, "espera": espera, "pedido_por": f"el Bot de {p.name}"})
+                d = r.json() if r.status_code != 401 else {"error": "la estación rechazó el token"}
+            except (httpx.HTTPError, ValueError) as e:
+                d = {"error": vault.redact(f"la estación no respondió ({type(e).__name__})")}
+        self.store.audit(p.id, "bot_radar", que, {"resultado": str(d.get("resultado") or d.get("error", ""))[:80],
+                                                  "candidatos": len(d.get("items") or [])})
+        if d.get("error"):
+            return "no se pudo: " + vault.redact(str(d["error"]))
+        if d.get("resultado") == "login":
+            return "LinkedIn pide iniciar sesión: decile a tu dueño que entre a LinkedIn en tu Computer (ficha → «Su Computer»)"
+        if d.get("resultado") != "leido":
+            return f"tu Computer sigue {d.get('detalle', 'trabajando')}: probá en un rato"
+        vistos = radar.ya_vistos(self.store, p.id)
+        items = [x for x in computer.limpiar_radar(d.get("items"), que) if x["url"] not in vistos]
+        self.radar_ultimo[p.id] = {"que": que, "items": items}
+        if not items:
+            return "no encontré candidatos nuevos (o ya los sugeriste en el último mes)"
+        lineas = [f"{i + 1}. {x['quien'] or '(sin nombre)'}: {x['texto'][:500]}" for i, x in enumerate(items)]
+        return (f"Candidatos ({que}); podés sugerir hasta {radar.quedan_hoy(self.store, p.id, que)} hoy con mostrar_radar:\n"
+                + "\n".join(lineas))
+
+    async def _t_mostrar_radar(self, p: Persona, a: dict, depth: int) -> str:
+        if depth:
+            return "las sugerencias del radar se las muestra a su dueño solo el Bot al que se lo pidió"
+        ult = self.radar_ultimo.get(p.id)
+        if not ult:
+            return "primero mirá con radar_linkedin"
+        items, que, elegidos = ult["items"], ult["que"], []
+        for e in (a.get("elegidos") or [])[:5]:
+            try:
+                n = int(e.get("n"))
+            except (TypeError, ValueError, AttributeError):
+                continue
+            if 1 <= n <= len(items) and items[n - 1]["url"] not in {x["url"] for x in elegidos}:
+                elegidos.append(items[n - 1] | {"por_que": str(e.get("por_que", "")).strip()[:400],
+                                                "sugerencia": str(e.get("sugerencia", "") or "").strip()[:1200]})
+        if not elegidos:
+            return "ningún número coincide con tu última lectura"
+        guardados = radar.guardar(self.store, p.id, que, elegidos)
+        if not guardados:
+            return f"ya llegaste al tope de {radar.TOPE_DIA[que]} {que} por hoy"
+        nota = str(a.get("nota", "") or "").strip()[:300]
+        titulo = nota or (f"{len(guardados)} posteos que vale la pena mirar" if que == "posteos"
+                          else f"{len(guardados)} personas para sumar a tu red")
+        self._add(p.id, RADAR, titulo, datos={"que": que, "items": guardados})
+        self.radar_ultimo.pop(p.id, None)
+        return f"le mostré {len(guardados)} sugerencias a tu dueño: él abre cada una y hace el clic"
 
     async def _t_computer_leer(self, p: Persona, a: dict, depth: int) -> str:
         sitio, url = str(a.get("sitio", "")).strip(), str(a.get("url", "") or "").strip()

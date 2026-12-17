@@ -78,6 +78,8 @@ Detalles:
 | `programar_rutina` | Te propone una rutina. Queda en pausa hasta que la actives | No (hasta que la actives) |
 | `shell` | Corre un comando de shell dentro de su carpeta. Por defecto te pide permiso cada vez | En su carpeta |
 | `computer_leer` | Lee una página en [su Computer](#su-computer), con sus sesiones. Solo lee. Pide permiso | No |
+| `radar_linkedin` | Mira tu feed («posteos») o tus sugerencias de contactos («personas») en su Computer y junta candidatos. Solo baja la página. Pide permiso | No |
+| `mostrar_radar` | Te muestra los que eligió, con el porqué y un comentario o nota sugeridos. El clic lo hacés vos | No |
 
 Antes de cada herramienta, Ludus mira tus [permisos](#permisos): si toca preguntarte, el Bot se frena y te muestra una
 tarjeta.
@@ -191,6 +193,26 @@ Con el Computer adentro de Ludus y un LLM configurado (`LUDUS_LLM_BASE_URL`), o 
 `computer_leer`: lee una página en su Computer, solo en sitios donde el Computer puede actuar. Pide permiso cada vez
 («Siempre» lo permite solo para esa URL). El objetivo lo fija Ludus («leer esta página»), no el Bot: el Bot no le da instrucciones al
 agente del navegador, y en una lectura ese agente no escribe ni envía. Sin esas variables, la herramienta no aparece.
+
+## Radar de LinkedIn
+
+El Bot no da «Me gusta», no conecta y no comenta: LinkedIn lo prohíbe en su Acuerdo de usuario y es tu cuenta real.
+Lo que hace es lo difícil, elegir:
+
+1. **Mira:** con `radar_linkedin` abre tu feed o tus sugerencias de contactos en su Computer (con tu sesión de
+   LinkedIn), baja la página tres veces y junta lo que hay. No toca ningún botón ni usa el modelo para navegar. Si
+   estás usando el Computer, espera. Pide permiso; «Siempre» lo permite solo para ese tipo («posteos» o «personas»).
+2. **Elige:** con `mostrar_radar` te deja una tarjeta en el chat con unos pocos: quién, el porqué y, si suma, un
+   comentario o una nota de invitación sugeridos. Las direcciones salen de la página, nunca del modelo.
+3. **Vos hacés el clic:** «Abrir en su Computer» (o «en tu navegador») te lleva al posteo o al perfil; das «Me gusta»,
+   conectás o pegás el comentario, y marcás «Hecho» o «Saltar».
+
+Topes: hasta 5 posteos y 5 personas sugeridos por día, 4 lecturas por día, y no repite lo que ya te sugirió en el
+último mes. Para que lo haga cada mañana, pedile una rutina («todos los días hábiles a las 9, mirá mi LinkedIn y
+sugerime»): nace en pausa y la activás vos.
+
+**Tu cuenta propia:** al crear un Bot, «Es mi cuenta (no un personaje)». No se presenta como personaje, su
+declaración es «cuenta asistida por IA» y nunca pasa de SUPERVISED: todo lo que salga con tu nombre lo firmás vos.
 
 ## Crear un Bot y vincularlo
 
@@ -346,12 +368,14 @@ Sirve para mirar, no para trabajar.
   `GET …?descargar=true` lo baja).
 - `GET|POST /bots/{id}/reglas`, `DELETE /bots/{id}/reglas/{regla}`: sus permisos.
   `POST /bots/{id}/permisos/{mensaje}` `{decision: una_vez | siempre | negar, esperar}`: contestar una tarjeta de permiso.
+- `GET /bots/{id}/radar`: sus sugerencias de LinkedIn y los topes del día. `POST /bots/{id}/radar/{sugerencia}`
+  `{estado: hecho | saltado}`: marcar lo que hiciste (no toca LinkedIn).
 - `GET /llaves`: las llaves cargadas en el panel (nombre, campos, fecha; nunca valores). `PUT /llaves/{ref} {datos}` y
   `DELETE /llaves/{ref}`: cargarla o borrarla (solo el panel; no van por MCP). `GET /personas/{id}` trae `rodaje` por red.
 - MCP: `ludus_bots`, `ludus_bot_mensajes`, `ludus_bot_hablar`, `ludus_bot_elegir`, `ludus_bot_detener`,
   `ludus_bot_crear_cuenta`, `ludus_bot_rutinas`, `ludus_bot_guardar_rutina`, `ludus_bot_borrar_rutina`,
   `ludus_bot_probar_rutina`, `ludus_bot_archivos`, `ludus_bot_escribir_archivo`, `ludus_bot_borrar_archivo`,
-  `ludus_bot_reglas`, `ludus_bot_guardar_regla`, `ludus_bot_borrar_regla`, `ludus_bot_permiso` y `ludus_llaves`. Por MCP los permisos
+  `ludus_bot_reglas`, `ludus_bot_guardar_regla`, `ludus_bot_borrar_regla`, `ludus_bot_permiso`, `ludus_bot_radar`, `ludus_bot_radar_marcar` y `ludus_llaves`. Por MCP los permisos
   solo se endurecen: sin `LUDUS_MCP_PUEDE_APROBAR=1`, un agente puede crear reglas de preguntar o bloquear y negar
   tarjetas, pero no permitir.
 

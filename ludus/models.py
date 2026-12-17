@@ -118,6 +118,9 @@ class Persona(BaseModel):
     voice: str = ""
     # Texto de divulgación: va en la bio de cada perfil y como pie en Reddit/foros.
     disclosure: str
+    # La cuenta real del dueño (no un personaje de ficción): lo que salga lleva su nombre, así que nunca pasa de
+    # SUPERVISED (cada cosa la aprueba él) y el Bot no se presenta como personaje.
+    propia: bool = False
     timezone: str = "UTC"
     taboo_topics: list[str] = Field(default_factory=list)
     banned_terms: list[str] = Field(default_factory=list)

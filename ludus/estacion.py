@@ -291,6 +291,23 @@ class Sesion:
         self._start(job())
         return self.task
 
+    async def radar(self, que: str, pedido_por: str = "") -> asyncio.Task:
+        """Radar de LinkedIn: abre tu feed o tus sugerencias y junta candidatos. No usa el LLM ni toca botones."""
+        if que not in computer.RADAR_URLS:
+            raise ComputerError("radar: «posteos» o «personas»")
+        if self.control == "humano" or (self.task and not self.task.done()):
+            raise ComputerError("su Computer está ocupado (lo estás usando vos o está trabajando): probá en un rato")
+        page = await self.open("linkedin", computer.RADAR_URLS[que])
+        self._emit({"t": "info", "texto": f"Radar: mirando {que}" + (f", pedido por {pedido_por}" if pedido_por else "")})
+
+        async def job():
+            self.ultimo = await computer.radar(page, que, gate=self.gate)
+            n = len(self.ultimo.get("items", []))
+            self._emit({"t": "resultado", "texto": f"radar: {n} candidatos" if self.ultimo["resultado"] == "leido"
+                        else "radar: hay que iniciar sesión en LinkedIn"})
+        self._start(job())
+        return self.task
+
     async def queue(self, limit: int = 3) -> None:
         """Publica lo aprobado de este personaje (canales con via: computer)."""
         self._need_agent()
@@ -492,6 +509,19 @@ class Station:
             return {"resultado": "sigue", "detalle": msg}
         return s.ultimo or {"resultado": "sin resultado"}
 
+    async def radar(self, persona: str, que: str, espera: float, pedido_por: str = "") -> dict:
+        """El radar de LinkedIn de un Bot (herramienta radar_linkedin). Solo lee: nunca hace clic en nada."""
+        site = computer.check_policy("linkedin", write=False)
+        if site.policy not in computer.RUNNABLE:
+            raise ComputerError(f"{site.label}: el Computer no actúa acá ({site.policy})")
+        s = self.sesion(persona)
+        task = await s.radar(que, pedido_por)
+        try:
+            await asyncio.wait_for(asyncio.shield(task), timeout=espera)
+        except asyncio.TimeoutError:
+            return {"resultado": "sigue", "detalle": "todavía mirando"}
+        return s.ultimo or {"resultado": "sin resultado"}
+
     async def shutdown(self) -> None:
         for s in list(self.sesiones.values()):
             await s.stop_task()
@@ -623,6 +653,20 @@ def create_app(station: Station, token: str, panel_origins: list[str], public_or
         except (ComputerError, ValueError, TypeError, AttributeError) as e:
             return JSONResponse({"error": str(e)[:300]}, status_code=409)
 
+    @app.post("/radar")
+    async def radar(request: Request):
+        """El radar de LinkedIn de un Bot, para una estación aparte. Mismo token que /leer."""
+        if not hmac.compare_digest(request.headers.get("authorization", ""), f"Bearer {token}"):
+            await asyncio.sleep(1)
+            return JSONResponse({"error": "token inválido"}, status_code=401)
+        try:
+            b = await request.json()
+            espera = max(1.0, min(float(b.get("espera", 120)), 300.0))
+            return await station.radar(str(b.get("persona", "")), str(b.get("que", "")), espera,
+                                       pedido_por=str(b.get("pedido_por", ""))[:80])
+        except (ComputerError, ValueError, TypeError, AttributeError) as e:
+            return JSONResponse({"error": str(e)[:300]}, status_code=409)
+
     return app
 
 
@@ -710,13 +754,15 @@ const hp = new URLSearchParams(location.hash.slice(1)), token = hp.get("t") || "
 if (hp.get("p")) $("#persona").value = hp.get("p");
 const fijo = hp.get("p") && hp.get("fijo") === "1";  // embebida en la ficha de un Bot: solo su Computer
 if (fijo) $("#persona").disabled = true;
-let ws, st = {}, lastUrl = null, moveAt = 0;
+let ws, st = {}, lastUrl = null, moveAt = 0, abrirUna = hp.get("u");
 const send = m => ws && ws.readyState === 1 && ws.send(JSON.stringify(m));
 const line = (txt, cls) => { const d = document.createElement("div"); d.textContent = txt; if (cls) d.className = cls; $("#log").prepend(d); };
 function connect() {
   ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + location.pathname.replace(/\/+$/, "") + "/ws");
   ws.binaryType = "blob";
-  ws.onopen = () => send({ t: "hola", token, persona: $("#persona").value.trim() });
+  ws.onopen = () => { send({ t: "hola", token, persona: $("#persona").value.trim() });
+    // Abierta desde una sugerencia del radar (#u=…): ir ahí una sola vez, no en cada reconexión.
+    if (abrirUna) { send({ t: "abrir", persona: $("#persona").value.trim(), sitio: "web", url: abrirUna }); abrirUna = null; } };
   ws.onclose = e => { $("#ctl").textContent = e.code === 4401 ? "token inválido" : "desconectado"; $("#ctl").className = "pill"; if (e.code !== 4401) setTimeout(connect, 2000); };
   ws.onmessage = ev => {
     if (ev.data instanceof Blob) {

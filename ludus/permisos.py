@@ -38,10 +38,11 @@ DEFECTO = {
     "shell": "preguntar",
     "borrar_archivo": "preguntar",
     "computer_leer": "preguntar",
+    "radar_linkedin": "preguntar",
 }
 
 # Qué texto de los argumentos guarda «permitir siempre» (lo justo para no abrir de más).
-CLAVE_SIEMPRE = {"shell": "comando", "borrar_archivo": "ruta", "escribir_archivo": "ruta", "computer_leer": "url"}
+CLAVE_SIEMPRE = {"shell": "comando", "borrar_archivo": "ruta", "escribir_archivo": "ruta", "computer_leer": "url", "radar_linkedin": "que"}
 
 FRASE = {"preguntar": "Preguntame antes de", "permitir": "Permitido sin preguntar:", "bloquear": "Nunca:"}
 

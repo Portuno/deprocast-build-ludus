@@ -16,14 +16,14 @@ import os
 from dataclasses import dataclass
 from typing import Any, Awaitable, Callable
 
-from . import bots, computer, connections, cuentas, governance, llaves, memoria, permisos, personas, pipeline, plan
+from . import bots, computer, connections, cuentas, governance, llaves, memoria, permisos, personas, pipeline, plan, radar
 from .config import Settings
 from .db import PENDING, SHADOWED, Store
 from .llm import BudgetedLLM, FakeLLM
 from .models import Channel, Decision, DecisionKind, Event, ManualPublication, Mode, MODE_STRICTNESS, Persona
 
 PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
-SERVER_INFO = {"name": "ludus", "title": "Ludus · personajes de Deprocast", "version": "0.10.0"}
+SERVER_INFO = {"name": "ludus", "title": "Ludus · personajes de Deprocast", "version": "0.11.0"}
 INSTRUCTIONS = (
     "Ludus es el edificio de Deprocast donde viven personajes de ficción declarados. "
     "Empieza con ludus_listar_personajes y ludus_ver_personaje. Para que un personaje escriba, "
@@ -89,6 +89,8 @@ COVERAGE: dict[str, str] = {
     "POST /bots/{pid}/reglas": "ludus_bot_guardar_regla",
     "DELETE /bots/{pid}/reglas/{rid}": "ludus_bot_borrar_regla",
     "POST /bots/{pid}/permisos/{mid}": "ludus_bot_permiso",
+    "GET /bots/{pid}/radar": "ludus_bot_radar",
+    "POST /bots/{pid}/radar/{rid}": "ludus_bot_radar_marcar",
 }
 
 
@@ -356,6 +358,19 @@ def build_tools(store: Store, llm: BudgetedLLM, s: Settings, notify=None, engine
             raise ToolError("borrar una regla que pregunta o bloquea afloja los permisos: requiere LUDUS_MCP_PUEDE_APROBAR=1")
         return bot_call(lambda: eng().reglas.borrar(a["persona_id"], int(a["regla_id"]), "mcp"))
 
+    async def bot_radar(a):
+        persona_or_fail(a["persona_id"])
+        return {"sugerencias": radar.listar(store, a["persona_id"]), **radar.resumen(store, a["persona_id"])}
+
+    async def bot_radar_marcar(a):
+        persona_or_fail(a["persona_id"])
+        try:
+            return radar.marcar(store, a["persona_id"], int(a["sugerencia_id"]), a.get("estado", ""), "mcp")
+        except radar.RadarError as e:
+            raise ToolError(str(e))
+        except KeyError:
+            raise ToolError("no existe esa sugerencia")
+
     async def bot_permiso(a):
         persona_or_fail(a["persona_id"])
         if a.get("decision") != "negar" and not can_approve:
@@ -363,7 +378,7 @@ def build_tools(store: Store, llm: BudgetedLLM, s: Settings, notify=None, engine
         r = bot_call(lambda: eng().decide(a["persona_id"], int(a["mensaje_id"]), a.get("decision", ""), "mcp"))
         await eng().run(a["persona_id"])
         r["respuestas"] = [x for x in eng().messages(a["persona_id"], after=r["mensaje"]["id"])
-                           if x["rol"] in (bots.BOT, bots.CARD, bots.SYSTEM, bots.PERMIT)]
+                           if x["rol"] in (bots.BOT, bots.CARD, bots.SYSTEM, bots.PERMIT, bots.RADAR)]
         return r
 
     pid = {"persona_id": STR}
@@ -493,6 +508,14 @@ def build_tools(store: Store, llm: BudgetedLLM, s: Settings, notify=None, engine
              "decision: negar (siempre) o una_vez / siempre (requiere LUDUS_MCP_PUEDE_APROBAR=1). El Bot retoma con la respuesta.",
              _obj(pid | {"mensaje_id": {"type": "integer"}, "decision": {"type": "string", "enum": ["una_vez", "siempre", "negar"]}},
                   ["persona_id", "mensaje_id", "decision"]), bot_permiso),
+        Tool("ludus_bot_radar", "Sugerencias del radar de LinkedIn",
+             "Lo que un Bot le sugirió a su dueño en LinkedIn (posteos, personas), con el porqué y su estado. "
+             "El clic lo hace siempre una persona: ningún Bot da «Me gusta» ni conecta.",
+             _obj(pid, ["persona_id"]), bot_radar, read_only=True),
+        Tool("ludus_bot_radar_marcar", "Marcar una sugerencia del radar",
+             "estado: hecho (la persona ya hizo el clic) o saltado. Solo lleva la cuenta: no hace nada en LinkedIn.",
+             _obj(pid | {"sugerencia_id": {"type": "integer"}, "estado": {"type": "string", "enum": ["hecho", "saltado"]}},
+                  ["persona_id", "sugerencia_id", "estado"]), bot_radar_marcar),
     ]
     return {t.name: t for t in tools}
 

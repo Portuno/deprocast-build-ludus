@@ -25,7 +25,9 @@ def effective_mode(store: Store, persona: Persona, channel: Channel, cfg: Channe
     disclosure_floor = None if cfg.profile_disclosed else Mode.SHADOW
     # Lo que publica el Computer (navegador) siempre lo aprueba una persona.
     computer_floor = Mode.SUPERVISED if cfg.via == "computer" else None
-    return strictest(persona.mode, cfg.mode, floor, disclosure_floor, computer_floor)
+    # La cuenta real del dueño: cada publicación la firma él.
+    propia_floor = Mode.SUPERVISED if persona.propia else None
+    return strictest(persona.mode, cfg.mode, floor, disclosure_floor, computer_floor, propia_floor)
 
 
 def decide(mode: Mode, verdict: Verdict, min_score: float) -> str:

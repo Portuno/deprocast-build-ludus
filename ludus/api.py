@@ -13,7 +13,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, Res
 from pydantic import BaseModel
 
 from . import dashboard as dashboard_page
-from . import archivos, bots, cards, computer, connections, cuentas, estacion, llaves, rodaje, governance, mcp, memoria, permisos, personas, pipeline, plan, seed, shell, telegram, vault
+from . import archivos, bots, cards, computer, connections, cuentas, estacion, llaves, radar, rodaje, governance, mcp, memoria, permisos, personas, pipeline, plan, seed, shell, telegram, vault
 from .portraits import PORTRAITS
 from .config import Settings, get_settings, on_vercel
 from .db import PENDING, Store
@@ -43,6 +43,11 @@ class RoutineIn(BaseModel):
     cron: str | None = None  # 5 campos, en la zona horaria del personaje
     tarea: str | None = None
     activa: bool | None = None
+    actor: str = "operador"
+
+
+class RadarIn(BaseModel):
+    estado: str  # hecho | saltado
     actor: str = "operador"
 
 
@@ -406,11 +411,30 @@ def create_app(store: Store | None = None, llm: LLM | None = None, s: Settings |
         if body.esperar or on_vercel():
             await engine.run(pid)
             r["respuestas"] = [x for x in engine.messages(pid, after=r["mensaje"]["id"])
-                               if x["rol"] in (bots.BOT, bots.CARD, bots.SYSTEM, bots.PERMIT, bots.TOOL)]
+                               if x["rol"] in (bots.BOT, bots.CARD, bots.SYSTEM, bots.PERMIT, bots.TOOL, bots.RADAR)]
         else:
             tasks.add_task(engine.run, pid)
         if r["permiso"]["datos"].get("regla_creada"):
             engine.bus.publish({"tipo": "reglas", "persona_id": pid})
+        return r
+
+    @app.get("/bots/{pid}/radar", dependencies=[Depends(admin)])
+    def bot_radar(pid: str, limite: int = 50):
+        """Las sugerencias del radar de LinkedIn (el clic lo hace el dueño) y los topes del día."""
+        _bot_or_404(pid)
+        return {"sugerencias": radar.listar(store, pid, max(1, min(limite, 200))), **radar.resumen(store, pid)}
+
+    @app.post("/bots/{pid}/radar/{rid}", dependencies=[Depends(admin)])
+    def bot_radar_mark(pid: str, rid: int, body: RadarIn):
+        """Marcar una sugerencia: «hecho» (hiciste el clic) o «saltado»."""
+        _bot_or_404(pid)
+        try:
+            r = radar.marcar(store, pid, rid, body.estado, body.actor)
+        except radar.RadarError as e:
+            raise HTTPException(409, str(e))
+        except KeyError:
+            raise HTTPException(404, "no existe esa sugerencia")
+        engine.bus.publish({"tipo": "radar", "persona_id": pid, "sugerencia": r})
         return r
 
     @app.post("/bots/{pid}/detener", dependencies=[Depends(admin)])

@@ -135,6 +135,11 @@ HTML = r"""<!DOCTYPE html>
   .msg.opciones { align-self:flex-start; background:var(--bg2); border:1px solid color-mix(in srgb, var(--gold) 45%, var(--line)) }
   .msg.permiso { align-self:flex-start; background:var(--bg2); border:1px solid color-mix(in srgb, var(--warn) 60%, var(--line)); max-width:88% }
   .msg.permiso pre { margin:8px 0; padding:8px 10px; background:var(--card); border-radius:8px; white-space:pre-wrap; overflow-wrap:anywhere; max-height:220px; overflow:auto; font-size:12.5px }
+  .msg.radar { align-self:flex-start; background:var(--bg2); border:1px solid var(--line); max-width:92% }
+  .msg.radar .ritem { margin-top:10px; padding-top:10px; border-top:1px solid var(--line) }
+  .msg.radar .ritem.hecho, .msg.radar .ritem.saltado { opacity:.55 }
+  .msg.radar pre { margin:6px 0; padding:8px 10px; background:var(--card); border-radius:8px; white-space:pre-wrap; overflow-wrap:anywhere; font-size:12.5px }
+  .msg.radar .row { margin-top:6px; gap:6px; flex-wrap:wrap } .msg.radar button { padding:4px 10px; font-size:13px }
   .msg.permiso .row { margin-top:6px; gap:6px } .msg.permiso button { padding:4px 10px; font-size:13px }
   .msg.reanudar { align-self:center; font-size:12px; color:var(--faint); padding:0 }
   .msg.rutina { align-self:flex-end; border:1px dashed color-mix(in srgb, var(--gold) 60%, var(--line)); background:none }
@@ -587,16 +592,22 @@ function nuevoBot() {
   const f = { name: txt("Nombre del personaje"), id: txt("se arma solo"), epi: txt("«el cronista del puerto»"),
     sum: el("textarea", { placeholder: "Quién es, en una o dos frases" }), voice: el("textarea", { placeholder: "Cómo habla: registro, ritmo, muletillas…" }),
     trabajo: el("textarea", { placeholder: "Qué hace para vos, en una o dos frases" }),
-    tz: txt("America/Argentina/Buenos_Aires"), disc: el("textarea"), prim: el("input", { type: "checkbox" }) };
+    tz: txt("America/Argentina/Buenos_Aires"), disc: el("textarea"), prim: el("input", { type: "checkbox" }),
+    propia: el("input", { type: "checkbox" }) };
   f.tz.value = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
   let idTocado = false;
   f.id.oninput = () => { idTocado = true; };
-  f.name.oninput = () => { if (!idTocado) f.id.value = slug(f.name.value); f.disc.value = `${f.name.value.trim() || "Este personaje"} es un personaje de ficción operado con IA.`; };
+  const discDefecto = () => f.propia.checked
+    ? `Cuenta de ${f.name.value.trim() || "su dueño"}. Borradores asistidos por IA, aprobados uno por uno.`
+    : `${f.name.value.trim() || "Este personaje"} es un personaje de ficción operado con IA.`;
+  f.name.oninput = () => { if (!idTocado) f.id.value = slug(f.name.value); f.disc.value = discDefecto(); };
+  f.propia.onchange = () => { f.disc.value = discDefecto(); f.name.placeholder = f.propia.checked ? "Tu nombre" : "Nombre del personaje"; };
   f.name.oninput(); f.id.value = "";
   const msg = el("p", { class: "bad" });
   const dlg = el("dialog", { class: "nuevo" },
     el("h3", { textContent: "Nuevo Bot" }),
     el("p", { class: "faint", textContent: "Nace en SHADOW (no publica nada) y sin redes. Después le creás su cuenta de Deprocast y le configurás sus puertas." }),
+    el("label", { class: "f" }, f.propia, " Es mi cuenta (no un personaje): todo lo que salga lo firmo yo, nunca pasa de SUPERVISED"),
     el("label", { class: "f", textContent: "Nombre" }), f.name,
     el("label", { class: "f", textContent: "Id (minúsculas, números y _; no se cambia después)" }), f.id,
     el("label", { class: "f", textContent: "Epíteto (opcional)" }), f.epi,
@@ -604,7 +615,7 @@ function nuevoBot() {
     el("label", { class: "f", textContent: "Su trabajo para vos" }), f.trabajo,
     el("label", { class: "f", textContent: "Voz (opcional)" }), f.voice,
     el("label", { class: "f", textContent: "Zona horaria" }), f.tz,
-    el("label", { class: "f", textContent: "Cómo declara que es ficción (va en cada respuesta si le preguntan)" }), f.disc,
+    el("label", { class: "f", textContent: "Cómo se declara (ficción, o cuenta propia asistida por IA)" }), f.disc,
     el("label", { class: "f" }, f.prim, " Primario (coordina y delega en los demás)"),
     msg,
     el("div", { class: "row", style: { marginTop: "14px", justifyContent: "flex-end" } },
@@ -619,7 +630,7 @@ function nuevoBot() {
           let existe = true; try { await api("/personas/" + id); } catch { existe = false; }
           if (existe) throw new Error(`Ya hay un personaje con el id «${id}».`);
           await api("/personas/" + id, { method: "PUT", body: JSON.stringify({ id, name, epithet: f.epi.value.trim(), summary: f.sum.value.trim(),
-            voice: f.voice.value.trim(), disclosure: f.disc.value.trim(), timezone: f.tz.value.trim() || "UTC",
+            voice: f.voice.value.trim(), disclosure: f.disc.value.trim(), timezone: f.tz.value.trim() || "UTC", propia: f.propia.checked,
             sources: ["Creado desde el panel de Ludus"],
             bot: { activo: true, primario: f.prim.checked, trabajo: f.trabajo.value.trim() } }) });
           dlg.close(); location.hash = "#/bots/" + id;
@@ -839,12 +850,12 @@ async function estacionBase() {
   try { const r = await api("/computer/acceso"); return new URL(r.url, location.origin).href; }
   catch { return estacionURL(localStorage.getItem("ludus_estacion") || ""); }
 }
-async function suComputer(b) {
+async function suComputer(b, abrir) {
   const base = await estacionBase();
   if (!base) { location.hash = "#/computer"; return; }
   const u = new URL(base);
   const t = new URLSearchParams(u.hash.slice(1)).get("t") || "";
-  u.hash = new URLSearchParams({ t, p: b.id, fijo: "1" }).toString();
+  u.hash = new URLSearchParams({ t, p: b.id, fijo: "1", ...(abrir ? { u: abrir } : {}) }).toString();
   const dlg = el("dialog", { class: "visor", style: { width: "min(1400px, 96vw)" } },
     el("header", {}, el("b", { textContent: `Computer de ${b.nombre}` }), el("div", { class: "row" },
       el("a", { href: u.href, target: "_blank", rel: "noopener", textContent: "Abrir en otra pestaña" }),
@@ -963,12 +974,44 @@ async function viewBots(v, pid) {
                 el("button", { textContent: "Siempre (solo esto)", title: d.herramienta === "shell" ? "Este comando exacto, sin preguntar más" : "Sin preguntar más para esto", onclick: e => decide("siempre", e.target) }),
                 el("button", { class: "danger", textContent: "Negar", onclick: e => decide("negar", e.target) })));
     }
+    if (m.rol === "radar") return radarCard(m, d);
     if (m.rol === "reanudar") return el("div", { class: "msg reanudar", textContent: (d.decision === "negar" ? `✕ Le negaste «${d.herramienta}»` : `✓ Le permitiste «${d.herramienta}»`) });
     if (m.rol === "rutina") return el("div", { class: "msg rutina" }, el("span", { class: "rtag", textContent: `⏰ Rutina «${d.nombre || "?"}»` + (d.manual ? " · probada a mano" : "") }),
       el("span", { textContent: m.texto }), el("span", { class: "meta", textContent: new Date(m.creado).toLocaleTimeString("es-AR", { hour: "2-digit", minute: "2-digit" }) + (m.estado !== "hecho" ? ` · ${m.estado.replace("_", " ")}` : "") }));
     const who = m.rol === "peer" ? `de ${d.de || "otro Bot"} · ` : "";
     const st = m.rol === "user" && m.estado !== "hecho" ? ` · ${m.estado.replace("_", " ")}` : "";
     return el("div", { class: "msg " + m.rol }, el("span", { textContent: m.texto }), el("span", { class: "meta", textContent: who + new Date(m.creado).toLocaleTimeString("es-AR", { hour: "2-digit", minute: "2-digit" }) + st }));
+  }
+  // Radar de LinkedIn: el Bot sugiere, vos hacés el clic (en su Computer o en tu navegador).
+  let radarEst = null;
+  const estadosRadar = () => radarEst ||= api(`/bots/${cur.id}/radar?limite=200`)
+    .then(r => Object.fromEntries(r.sugerencias.map(s => [s.id, s.estado]))).catch(() => ({}));
+  function radarCard(m, d) {
+    const personas = d.que === "personas";
+    const items = (d.items || []).map(it => {
+      const est = el("span", { class: "faint" });
+      const row = el("div", { class: "ritem" });
+      const pintar = e => { row.className = "ritem " + e; est.textContent = { hecho: "✓ Hecho", saltado: "Saltado", sugerido: "" }[e] || "";
+        row.querySelectorAll("button.marca").forEach(b => b.disabled = e !== "sugerido"); };
+      const marcar = async e => { try { await api(`/bots/${cur.id}/radar/${it.id}`, { method: "POST", body: JSON.stringify({ estado: e, actor: "panel" }) }); pintar(e); radarEst = null; } catch (err) { alert(err.message); } };
+      const copiar = el("button", { textContent: "Copiar", onclick: async () => { try { await navigator.clipboard.writeText(it.sugerencia); copiar.textContent = "Copiado"; } catch { prompt("Copialo de acá:", it.sugerencia); } } });
+      row.append(
+        el("div", {}, el("b", { textContent: it.quien || "(sin nombre)" })),
+        it.texto ? el("div", { class: "faint", textContent: it.texto.length > 260 ? it.texto.slice(0, 260) + "…" : it.texto }) : null,
+        el("div", { textContent: "Por qué: " + (it.por_que || "—") }),
+        ...(it.sugerencia ? [el("label", { class: "f", textContent: personas ? "Nota de invitación sugerida" : "Comentario sugerido" }), el("pre", { textContent: it.sugerencia }), el("div", { class: "row" }, copiar)] : []),
+        el("div", { class: "row" },
+          el("button", { class: "primary", textContent: personas ? "Abrir el perfil en su Computer" : "Abrir el posteo en su Computer", onclick: () => suComputer(cur, it.url) }),
+          el("a", { href: it.url, target: "_blank", rel: "noopener noreferrer", textContent: "o en tu navegador ↗" }),
+          el("button", { class: "marca", textContent: "Hecho", onclick: () => marcar("hecho") }),
+          el("button", { class: "marca", textContent: "Saltar", onclick: () => marcar("saltado") }), est));
+      estadosRadar().then(e => pintar(e[it.id] || it.estado || "sugerido"));
+      return row;
+    });
+    return el("div", { class: "msg radar" },
+      el("div", {}, el("b", { textContent: "🛰 Radar de LinkedIn · " }), el("span", { textContent: m.texto })),
+      el("div", { class: "faint", textContent: personas ? "El Bot no conecta: abrís el perfil, tocás «Conectar» y, si querés, pegás la nota."
+        : "El Bot no da «Me gusta» ni comenta: abrís el posteo y lo hacés vos." }), items);
   }
   // Las herramientas seguidas van juntas en un grupo plegado: el chat se lee limpio y se abre si querés el detalle.
   function groupSummary(g) {

@@ -399,6 +399,88 @@ async def open_context(pw, persona_id: str, site: Site, headless: bool = False):
     return await pw.chromium.launch_persistent_context(str(profile_dir(persona_id, site)), **kw)
 
 
+# ---------- radar de LinkedIn: leer y sugerir, nunca hacer clic ----------
+# Lee tu feed o tus sugerencias de contactos para que el Bot elija qué vale la pena. No toca ningún botón:
+# «Me gusta», «Conectar» y comentar los hace una persona (LinkedIn prohíbe automatizarlos).
+
+RADAR_URLS = {"posteos": "https://www.linkedin.com/feed/", "personas": "https://www.linkedin.com/mynetwork/grow/"}
+RADAR_MAX = 25
+RADAR_BAJADAS = 3  # cuántas veces baja la página (lo que vería una persona en un vistazo)
+
+RADAR_JS = r"""
+(que) => {
+  const limpio = t => (t || "").replace(/\s+\n/g, "\n").replace(/\n{2,}/g, "\n").trim();
+  const out = [], vistos = new Set();
+  if (que === "posteos") {
+    const tarjetas = new Map();
+    document.querySelectorAll('[data-urn^="urn:li:activity:"], [data-id^="urn:li:activity:"]').forEach(e => {
+      const urn = e.getAttribute("data-urn") || e.getAttribute("data-id");
+      tarjetas.set("https://www.linkedin.com/feed/update/" + urn + "/", e);
+    });
+    document.querySelectorAll('a[href*="/feed/update/urn:li:activity:"], a[href*="/posts/"]').forEach(a => {
+      const url = a.href.split("?")[0];
+      if (!tarjetas.has(url)) tarjetas.set(url, a.closest("[data-urn], [data-id], article, li") || a.parentElement);
+    });
+    for (const [url, e] of tarjetas) {
+      if (vistos.has(url) || !e) continue;
+      const texto = limpio(e.innerText);
+      if (/\b(Promocionado|Promoted|Patrocinado)/.test(texto.slice(0, 300))) continue;
+      const autor = e.querySelector('a[href*="/in/"], a[href*="/company/"]');
+      vistos.add(url);
+      out.push({ url, quien: limpio(autor ? (autor.getAttribute("aria-label") || autor.innerText) : "").split("\n")[0],
+                 texto: texto.slice(0, 900) });
+    }
+  } else {
+    document.querySelectorAll('a[href*="/in/"]').forEach(a => {
+      const m = a.href.match(/^https:\/\/([a-z]+\.)?linkedin\.com\/in\/([^/?#]+)/);
+      if (!m) return;
+      const url = "https://www.linkedin.com/in/" + m[2] + "/";
+      if (vistos.has(url)) return;
+      const card = a.closest('li, [role="listitem"], section') || a.parentElement;
+      const texto = limpio(card ? card.innerText : a.innerText);
+      if (!texto) return;
+      vistos.add(url);
+      out.push({ url, quien: limpio(a.getAttribute("aria-label") || a.innerText).split("\n")[0], texto: texto.slice(0, 400) });
+    });
+  }
+  return out.slice(0, 60);
+}
+"""
+
+
+def limpiar_radar(raw: Any, que: str) -> list[dict]:
+    """Lo que vuelve de la página es dato ajeno: solo URLs de LinkedIn con la forma esperada, y texto acotado."""
+    patron = (r"^https://www\.linkedin\.com/(feed/update/urn:li:activity:\d+/|posts/[^\s?#]+)$" if que == "posteos"
+              else r"^https://www\.linkedin\.com/in/[^/\s?#]+/$")
+    out, vistos = [], set()
+    for x in raw if isinstance(raw, list) else []:
+        if not isinstance(x, dict):
+            continue
+        url = str(x.get("url", "")).strip()
+        if not re.match(patron, url) or url in vistos:
+            continue
+        vistos.add(url)
+        out.append({"url": url, "quien": str(x.get("quien", "")).strip()[:120], "texto": str(x.get("texto", "")).strip()[:900]})
+        if len(out) >= RADAR_MAX:
+            break
+    return out
+
+
+async def radar(page, que: str, gate: Callable[[], Awaitable[None]] | None = None, pausa: float = 1.5) -> dict:
+    """Mira la página que ya está abierta en el radar y devuelve los candidatos. Solo baja la página."""
+    site = SITES["linkedin"]
+    await asyncio.sleep(pausa)
+    if any(mk in urlparse(page.url).path for mk in site.login_markers):
+        return {"resultado": "login", "url": page.url}
+    for _ in range(RADAR_BAJADAS):
+        if gate:
+            await gate()  # si tomaste el control, espera
+        await page.mouse.wheel(0, 1400)
+        await asyncio.sleep(pausa)
+    items = limpiar_radar(await page.evaluate(RADAR_JS, que), que)
+    return {"resultado": "leido", "que": que, "items": items, "url": page.url}
+
+
 def goal_for(kind: str, site: Site, url: str | None, page_name: str = "") -> str:
     if kind == "leer":
         return f"Leer lo que hay en {url or site.home}. Cuando el contenido principal esté visible, «listo»."
