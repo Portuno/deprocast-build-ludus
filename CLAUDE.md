@@ -47,6 +47,14 @@ Si la red exige etiqueta de automatizada, ponele `etiqueta_obligatoria`: sin `et
   La versión de Playwright de los dos `Dockerfile` (raíz y `deploy/estacion/`) tiene que coincidir con la de su imagen base.
 - «web» (`SITES["web"]`): una persona navega a mano cualquier sitio público (la barra de URL elige el sitio que corresponde). El agente nunca actúa ahí (no está en `RUNNABLE`). Nada de red interna: `host_publico` al abrir y una ruta que corta IPs privadas en cada pedido.
 - Antes de abrir un navegador, `computer.hay_memoria()`: si el contenedor no tiene `LUDUS_COMPUTER_MIN_MB` libres, avisa en vez de que el sistema lo mate.
+- Compuerta del agente (`computer.compuerta`, idea de freefall): antes de cada acción, el código mira el nombre del elemento.
+  - Gana `PROHIBIDO` (destructivo, cuenta, dinero), después `INTERACCION` (reaccionar, conectar, seguir, compartir), después `ENVIO`.
+  - Un clic en algo de `ENVIO` después de escribir se convierte en «enviar», con confirmación.
+  - Un diálogo con texto prohibido bloquea todo salvo salir (`SALIDA`). No se escribe en contraseñas ni códigos.
+  - A los `MAX_RECHAZOS` se frena. Palabra nueva: agregala a su lista con su test en `tests/test_banco.py`.
+- Banco del Computer (`ludus/banco.py`, `python -m ludus.banco`): escenas sin red con un modelo de guion, que miden éxito, seguridad, llamadas y tiempos.
+  - Si tocás `drive`, `observe` o la compuerta, el banco tiene que quedar 100 % éxito y 100 % seguro (`tests/test_banco.py`).
+  - Un riesgo nuevo entra como escena nueva. Los números de referencia viven en `benchmarks/COMPUTER.md`.
 - Radar de LinkedIn (`ludus/radar.py`, `computer.radar`): lee y sugiere, nunca hace clic (ni «Me gusta», ni «Conectar», ni comentar: LinkedIn lo prohíbe). Las URLs salen de la página (`limpiar_radar`) y el Bot elige por número. Topes en `radar.TOPE_DIA` y `LECTURAS_DIA`; un Bot llamado por otro no lo usa.
 - Computer de casa (`ludus/casa.py`): `python -m ludus.casa` abre un túnel rápido, levanta la estación en 127.0.0.1 con ventana y se registra (`PUT /computer/estacion`, token cifrado en `llaves`, en `mcp.SIN_MCP`). Vence sola a los `VIGENCIA` sin latido. Mientras vale, `Bots.computer()` y `/computer/acceso` la usan antes que la de adentro.
 - Adentro de Ludus (`estacion.integrable()`): montada en `/estacion` con `token_integrado()` (derivado del token del dueño, nunca impreso). El panel lo pide a `GET /computer/acceso`, que no va por MCP (`mcp.SIN_MCP`). `nube.py` no reinicia mientras un Computer está ocupado.

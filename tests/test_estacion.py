@@ -315,3 +315,35 @@ async def test_la_persona_navega_cualquier_sitio_publico(tmp_path, monkeypatch):
         assert "no hay memoria" in sink.last("error")["texto"]
     finally:
         await st.shutdown()
+
+
+async def test_la_barra_entiende_comandos_y_busquedas(tmp_path, monkeypatch):
+    pytest.importorskip("playwright.async_api")
+    from ludus import computer
+    monkeypatch.setenv("LUDUS_COMPUTER_DIR", str(tmp_path / "c"))
+    monkeypatch.setattr(computer, "host_publico", lambda h: h in ("sitio.example", "duckduckgo.com"))
+
+    async def rutas(ctx):
+        async def fake(route):
+            await route.fulfill(status=200, content_type="text/html",
+                                body='<title>Largo</title><div style="height:6000px">arriba</div>')
+        await ctx.route(re.compile(r"https://(sitio\.example|duckduckgo\.com)/.*"), fake)
+
+    st = estacion.Station(on_context=rutas)
+    sink = Sink()
+    await st.join(sink, "g")
+    m = Mirador(st, sink)
+    try:
+        await m.handle({"t": "abrir", "persona": "g", "sitio": "web", "url": "sitio.example/"})
+        await m.handle({"t": "ir", "persona": "g", "url": "bajá 2 páginas"})
+        await until(lambda: "bajá 2 páginas" in (sink.last("info") or {}).get("texto", ""))
+        assert await m.page.evaluate("() => scrollY") > 1000
+        await m.handle({"t": "ir", "persona": "g", "url": "al principio"})
+        assert await m.page.evaluate("() => scrollY") == 0
+        # lo que no es dirección ni comando se busca
+        await m.handle({"t": "ir", "persona": "g", "url": "clima en madrid"})
+        assert sink.last("estado")["url"].startswith("https://duckduckgo.com/?q=clima+en+madrid")
+        await m.handle({"t": "ir", "persona": "g", "url": "atrás"})
+        await until(lambda: m.page.url.startswith("https://sitio.example/"))
+    finally:
+        await st.shutdown()

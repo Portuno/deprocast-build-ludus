@@ -30,7 +30,7 @@ import secrets
 import time
 from collections import deque
 from typing import Any, Awaitable, Callable
-from urllib.parse import urlparse
+from urllib.parse import quote_plus, urlparse
 
 from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import HTMLResponse, JSONResponse
@@ -45,6 +45,42 @@ SHORTCUTS = {"Control+a", "Control+c", "Control+v", "Control+x", "Control+z", "M
 
 
 PERSONA = re.compile(r"^[a-z0-9_]{1,64}$")
+
+# ---------- la barra: direcciones, búsquedas y comandos instantáneos ----------
+# Idea tomada de freefall (MIT): lo que se puede hacer sin modelo se hace al instante.
+
+BUSCADOR = "https://duckduckgo.com/?q="
+PAGINA = 0.85  # «bajá» mueve casi una pantalla: queda un poco de contexto
+_NUM = {"una": 1, "un": 1, "dos": 2, "tres": 3, "cuatro": 4, "cinco": 5}
+_INSTANTE = [
+    (re.compile(r"^(atr[aá]s|volv[eé]r?|volv[eé])$"), "atras"),
+    (re.compile(r"^(adelante|avanz[aá]r?)$"), "adelante"),
+    (re.compile(r"^(recarg[aá]r?|actualiz[aá]r?|f5)$"), "recargar"),
+    (re.compile(r"^(baj[aá]r?|abajo|scroll|m[aá]s abajo)( (\d+|una|un|dos|tres|cuatro|cinco))?( p[aá]ginas?| veces)?$"), "bajar"),
+    (re.compile(r"^(sub[ií]r?|arriba|m[aá]s arriba)( (\d+|una|un|dos|tres|cuatro|cinco))?( p[aá]ginas?| veces)?$"), "subir"),
+    (re.compile(r"^(al principio|arriba de todo|inicio de la p[aá]gina)$"), "tope"),
+]
+
+
+def instantaneo(texto: str) -> dict | None:
+    """Un comando de la barra que no necesita modelo, o None (entonces es dirección o búsqueda)."""
+    t = " ".join(texto.lower().strip().rstrip(".!").split())
+    for rx, hacer in _INSTANTE:
+        if m := rx.match(t):
+            cmd = {"hacer": hacer, "dicho": t}
+            if hacer in ("bajar", "subir") and m.group(3):
+                n = m.group(3)
+                cmd["n"] = min(10, int(n) if n.isdigit() else _NUM[n])
+            return cmd
+    return None
+
+
+def parece_url(texto: str) -> bool:
+    """«google.com», «https://…», «localhost:3000» sí; «clima en madrid» o «buscar algo» no."""
+    t = texto.strip()
+    if re.match(r"^https?://", t, re.I):
+        return True
+    return " " not in t and bool(re.match(r"^[\w.-]+\.[a-z]{2,}(:\d+)?(/.*)?$|^[\w.-]+:\d+(/.*)?$", t, re.I))
 
 
 class Sesion:
@@ -100,6 +136,9 @@ class Sesion:
     async def open(self, site_key: str, url: str | None = None, write: bool = False, humano: bool = False):
         if humano and url:
             # Lo que escribe una persona en la barra: cualquier sitio público, en el sitio que le corresponde.
+            # Si no parece una dirección, se busca (como en cualquier navegador).
+            if not parece_url(url):
+                url = BUSCADOR + quote_plus(url.removeprefix("buscar ").strip())
             url = url if re.match(r"^https?://", url, re.I) else "https://" + url.lstrip("/")
             cur = computer.SITES.get(site_key)
             if not (cur and cur.domains and computer.on_site(url, cur)):
@@ -286,8 +325,9 @@ class Sesion:
             run = await computer.drive(page, Run(self.persona, site_key, computer.goal_for("leer", site, url), "leer"),
                                        self.llm, self.st.model, takeover=self.ask_takeover, confirm=self.ask_confirm,
                                        gate=self.gate, on_step=self._step)
-            self.ultimo = {"resultado": run.result, "lectura": run.read[:20_000], "url": run.final_url or page.url}
-            self._emit({"t": "resultado", "texto": run.result, "lectura": run.read[:3000]})
+            self.ultimo = {"resultado": run.result, "lectura": run.read[:20_000], "url": run.final_url or page.url,
+                           "tiempos": run.tiempos}
+            self._emit({"t": "resultado", "texto": run.result, "lectura": run.read[:3000], "tiempos": run.tiempos})
         self._start(job())
         return self.task
 
@@ -308,8 +348,8 @@ class Sesion:
         self._start(job())
         return self.task
 
-    async def queue(self, limit: int = 3) -> None:
-        """Publica lo aprobado de este personaje (canales con via: computer)."""
+    async def queue(self, limit: int = 3, ensayo: bool = False) -> None:
+        """Publica lo aprobado de este personaje (canales con via: computer). Con `ensayo`, llega hasta «enviar» y no publica."""
         self._need_agent()
         if not self.st.api:
             raise ComputerError("la estación no conoce Ludus: arrancala con --ludus y LUDUS_ADMIN_TOKEN")
@@ -325,7 +365,7 @@ class Sesion:
         async def job():
             res = await computer.process_queue(self.st.api, self.llm, self.st.model, open_page, takeover=self.ask_takeover,
                                                confirm=self.ask_confirm, limit=limit, gate=self.gate, on_step=self._step,
-                                               persona=self.persona)
+                                               persona=self.persona, ensayo=ensayo)
             self.ultimo = {"resultado": f"cola: {len(res)} borrador(es)", "cola": res}
             self._emit({"t": "resultado", "texto": self.ultimo["resultado"], "cola": res})
         self._start(job())
@@ -367,6 +407,9 @@ class Sesion:
                 await self.page.keyboard.press(key)
         elif t == "ir":
             url = str(m.get("url", "")).strip()
+            if (ya := instantaneo(url)) is not None:
+                await self._instantaneo(ya)
+                return
             site = computer.SITES.get(self.site)
             if site and site.domains and computer.on_site(url, site):
                 await self.page.goto(url)
@@ -375,6 +418,22 @@ class Sesion:
         elif t == "atras":
             await self.page.go_back()
 
+    async def _instantaneo(self, cmd: dict) -> None:
+        """Comandos de la barra que no necesitan modelo ni red (idea de freefall): atrás, bajá, recargar…"""
+        page, h = self.page, cmd["hacer"]
+        alto = (page.viewport_size or {"height": 900})["height"]
+        if h == "atras":
+            await page.go_back()
+        elif h == "adelante":
+            await page.go_forward()
+        elif h == "recargar":
+            await page.reload()
+        elif h in ("bajar", "subir"):
+            await page.mouse.wheel(0, (1 if h == "bajar" else -1) * alto * PAGINA * cmd.get("n", 1))
+        elif h == "tope":
+            await page.evaluate("() => window.scrollTo(0, 0)")
+        self._emit({"t": "info", "texto": f"⚡ {cmd['dicho']}"})
+
     async def handle(self, m: dict) -> None:
         t = m.get("t")
         if t == "abrir":
@@ -382,7 +441,7 @@ class Sesion:
         elif t == "leer":
             await self.read(m["sitio"], m.get("url") or None)
         elif t == "cola":
-            await self.queue(int(m.get("max", 3)))
+            await self.queue(int(m.get("max", 3)), ensayo=bool(m.get("ensayo")))
         elif t == "tomar":
             await self.take()
         elif t == "devolver":
@@ -724,10 +783,11 @@ PAGE = r"""<!doctype html>
   <input id="persona" value="joaquin_galturn" size="16" aria-label="personaje" list="personas">
   <datalist id="personas"></datalist>
   <select id="sitio" aria-label="sitio"></select>
-  <input id="url" placeholder="Cualquier dirección (p. ej. google.com)" size="34" aria-label="URL">
+  <input id="url" placeholder="Dirección, búsqueda o «bajá», «atrás», «recargar»" size="34" aria-label="URL">
   <button id="abrir">Abrir</button>
   <button id="leer">Leer (agente)</button>
   <button id="cola" class="gold">Publicar lo aprobado</button>
+  <label title="Llega hasta «enviar», lo marca en la pantalla y no publica"><input type="checkbox" id="ensayo"> ensayo</label>
   <button id="detener">Detener</button>
   <span id="where" class="url"></span>
 </div>
@@ -772,10 +832,10 @@ function connect() {
     const m = JSON.parse(ev.data);
     if (m.t === "estado") { if (m.persona !== $("#persona").value.trim()) $("#log").replaceChildren(); return paint(m); }
     if (m.t === "sesiones") return others(m.lista);
-    if (m.t === "paso") line((m.error ? "✕ " : "→ ") + m.accion + (m.ref ? " [" + m.ref + "]" : "") + (m.url ? " " + m.url : "") + (m.motivo ? ": " + m.motivo : "") + (m.error ? " — " + m.error : ""), m.error ? "err" : "");
+    if (m.t === "paso") line((m.error ? "✕ " : "→ ") + m.accion + (m.ref ? " [" + m.ref + "]" : "") + (m.url ? " " + m.url : "") + (m.motivo ? ": " + m.motivo : "") + (m.lote ? " · " + m.lote : "") + (m.compuerta ? " (" + m.compuerta + ")" : "") + (m.ms ? " · modelo " + (m.ms.modelo / 1000).toFixed(1) + " s" : "") + (m.error ? " — " + m.error : ""), m.error ? "err" : "");
     if (m.t === "error") line("Error: " + m.texto, "err");
     if (m.t === "info") line(m.texto);
-    if (m.t === "resultado") { line("✓ " + m.texto); if (m.lectura) { $("#leido").hidden = false; $("#lectura").textContent = m.lectura; } if (m.cola) m.cola.forEach(r => line("  " + r.borrador + ": " + r.resultado)); }
+    if (m.t === "resultado") { line("✓ " + m.texto + (m.tiempos && m.tiempos.llamadas ? " · " + m.tiempos.llamadas + " llamada(s) al modelo, " + ((m.tiempos.ver + m.tiempos.modelo + m.tiempos.hacer) / 1000).toFixed(1) + " s" : "")); if (m.lectura) { $("#leido").hidden = false; $("#lectura").textContent = m.lectura; } if (m.cola) m.cola.forEach(r => line("  " + r.borrador + ": " + r.resultado)); }
   };
 }
 function others(lista) {
@@ -821,7 +881,7 @@ $("#abrir").onclick = () => send({ t: "abrir", ...sel() });
 $("#url").addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); send({ t: st.url ? "ir" : "abrir", ...sel() }); } });
 $("#sitio").addEventListener("change", () => { $("#url").value = ""; if (st.sitios) paint(st); });
 $("#leer").onclick = () => send({ t: "leer", ...sel() });
-$("#cola").onclick = () => send({ t: "cola", persona: $("#persona").value.trim() });
+$("#cola").onclick = () => send({ t: "cola", persona: $("#persona").value.trim(), ensayo: $("#ensayo").checked });
 $("#persona").addEventListener("change", () => send({ t: "mirar", persona: $("#persona").value.trim() }));
 $("#detener").onclick = () => send({ t: "detener" });
 $("#tomar").onclick = () => { send({ t: "tomar" }); $("#screen").focus(); };

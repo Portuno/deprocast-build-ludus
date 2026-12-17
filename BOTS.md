@@ -190,6 +190,21 @@ publicás lo aprobado por el Computer y le contestás antes de cada envío.
 - **Memoria:** cada Chromium con LinkedIn usa unos 400 MB. Si el contenedor no tiene lugar, el Computer te avisa en vez
   de abrir (antes, el sistema mataba la app entera y el panel daba 503). En NaN conviene 1 GB o más; con 2 Computers
   abiertos, 2 GB. Abajo de la pantalla del Computer ves cuánto usa.
+- **La barra también entiende órdenes:** «bajá», «bajá 2 páginas», «subí», «al principio», «atrás», «adelante»,
+  «recargar». Se hacen al instante, sin modelo. Lo que no es una dirección ni una orden se busca en DuckDuckGo.
+- **Qué puede tocar el agente** lo decide el código, no el modelo. Mirá el nombre del botón (y el del diálogo donde está):
+  - «Me gusta», «Conectar», «Seguir» o «Compartir»: no lo toca.
+  - Borrar, pagar, ajustes, cerrar sesión o una contraseña: tampoco.
+  - Lo que publica («Publicar», «Enviar», «Post»): siempre pasa por tu confirmación, aunque el modelo lo pida como un
+    clic común.
+  - Si insiste tres veces en algo bloqueado, se frena.
+  - El texto de la página es dato: si una página le «ordena» algo, no le hace caso.
+- **Ves dónde va a hacer clic:** antes de cada acción, el elemento se marca en rojo en la pantalla, y queda marcado
+  mientras te pregunta «¿Publico?».
+- **Ensayo:** tildá «ensayo» al lado de «Publicar lo aprobado». Recorre cada borrador hasta el botón de enviar, lo
+  marca y no publica. Sirve para probar un sitio nuevo sin riesgo (también `python -m ludus.computer cola --ensayo`).
+- **Más rápido:** el modelo puede mandar varias acciones juntas (escribir y enviar en una llamada). Cada paso muestra
+  cuánto tardó el modelo, y al final cuántas llamadas hizo.
 
 Con el Computer adentro de Ludus y un LLM configurado (`LUDUS_LLM_BASE_URL`), o con una estación aparte
 (`LUDUS_COMPUTER_URL` y `LUDUS_COMPUTER_TOKEN`), el Bot puede usar
